@@ -37,11 +37,15 @@ Tujuan: acuan sementara komunikasi frontend-backend.
 
 - `application/json`: login, profile update, admin/account, test-services, submission create/update manual, feedback, complaint response, billing create/update.
 - `application/json`: juga dipakai untuk change-password, forgot-password, dan reset-password.
-- `multipart/form-data`: register customer, upload billing proof, upload LHU, create complaint, submit submission bulk upload.
+- `multipart/form-data`: register customer, upload billing proof, upload LHU, create complaint, submit submission bulk upload, and create BIMTEK/Magang application.
 - `multipart/form-data`: import sample template customer dengan path parameter `submission_id`.
 - `GET` download file: `/customer/submissions/:submission_id/lhu/download`
 - Endpoint import sample template customer: `POST /api/customer/submissions/:submission_id/samples/import`.
 - Endpoint create submission bulk upload customer: `POST /api/customer/submissions` dengan field form biasa + file template `file`.
+
+## Pengajuan BIMTEK / Magang
+
+Customer yang sudah login mengirim `POST /api/customer/bimtek-magang` sebagai `multipart/form-data`. Field `identity_document`, `request_letter`, `proposal_document`, dan `consultation_proof` wajib diisi; bukti konsultasi hanya menerima JPG/JPEG/PNG. Setiap dokumen maksimal 10 MB dan ukuran total request maksimal 42 MB. Bukti konsultasi tersedia bagi admin/superadmin melalui `GET /api/admin/bimtek-magang/:id/documents/consultation-proof`.
 
 ## Pembayaran Magang / Penelitian
 

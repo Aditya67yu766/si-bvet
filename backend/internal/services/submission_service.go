@@ -699,7 +699,7 @@ func ExportSubmissionsExcel(
 	f.NewSheet("Samples")
 	sampleHeaders := []string{
 		"ID Pengajuan", "Kode Sampel", "Model Sampel", "Specimen Group", "Specimen Type",
-		"Species", "Pengawet", "Kemasan", "Tanggal Produksi", "Tanggal Kadaluarsa",
+		"Species", "Pengawet", "Kemasan",
 		"Jenis Kelamin", "Umur", "Unit Umur", "Pemilik Hewan", "Jenis Pengujian",
 		"Jenis Lokasi", "Lokasi Sampel", "Telah Divaksin", "Volume", "Kondisi Sampel",
 		"Jumlah Sampel",
@@ -708,8 +708,8 @@ func ExportSubmissionsExcel(
 		cell, _ := excelize.CoordinatesToCellName(i+1, 1)
 		f.SetCellValue("Samples", cell, h)
 	}
-	f.SetCellStyle("Samples", "A1", "U1", headerStyle)
-	f.SetColWidth("Samples", "A", "U", 20)
+	f.SetCellStyle("Samples", "A1", "S1", headerStyle)
+	f.SetColWidth("Samples", "A", "S", 20)
 	f.SetPanes("Samples", &excelize.Panes{
 		Freeze:      true,
 		Split:       false,
@@ -729,23 +729,17 @@ func ExportSubmissionsExcel(
 			f.SetCellValue("Samples", fmt.Sprintf("F%d", row), sample.Species)
 			f.SetCellValue("Samples", fmt.Sprintf("G%d", row), sample.Preservative)
 			f.SetCellValue("Samples", fmt.Sprintf("H%d", row), sample.Packaging)
-			if sample.ProductionDate != nil {
-				f.SetCellValue("Samples", fmt.Sprintf("I%d", row), sample.ProductionDate.Format("2006-01-02"))
-			}
-			if sample.ExpiredDate != nil {
-				f.SetCellValue("Samples", fmt.Sprintf("J%d", row), sample.ExpiredDate.Format("2006-01-02"))
-			}
-			f.SetCellValue("Samples", fmt.Sprintf("K%d", row), sample.Sex)
-			f.SetCellValue("Samples", fmt.Sprintf("L%d", row), sample.Age)
-			f.SetCellValue("Samples", fmt.Sprintf("M%d", row), sample.UnitAge)
-			f.SetCellValue("Samples", fmt.Sprintf("N%d", row), sample.Owner)
-			f.SetCellValue("Samples", fmt.Sprintf("O%d", row), sample.TestType)
-			f.SetCellValue("Samples", fmt.Sprintf("P%d", row), sample.LocationType)
-			f.SetCellValue("Samples", fmt.Sprintf("Q%d", row), sample.LocationSmpl)
-			f.SetCellValue("Samples", fmt.Sprintf("R%d", row), sample.IsVaccinated)
-			f.SetCellValue("Samples", fmt.Sprintf("S%d", row), sample.Volume)
-			f.SetCellValue("Samples", fmt.Sprintf("T%d", row), sample.Condition)
-			f.SetCellValue("Samples", fmt.Sprintf("U%d", row), sample.TotalSample)
+			f.SetCellValue("Samples", fmt.Sprintf("I%d", row), sample.Sex)
+			f.SetCellValue("Samples", fmt.Sprintf("J%d", row), sample.Age)
+			f.SetCellValue("Samples", fmt.Sprintf("K%d", row), sample.UnitAge)
+			f.SetCellValue("Samples", fmt.Sprintf("L%d", row), sample.Owner)
+			f.SetCellValue("Samples", fmt.Sprintf("M%d", row), sample.TestType)
+			f.SetCellValue("Samples", fmt.Sprintf("N%d", row), sample.LocationType)
+			f.SetCellValue("Samples", fmt.Sprintf("O%d", row), sample.LocationSmpl)
+			f.SetCellValue("Samples", fmt.Sprintf("P%d", row), sample.IsVaccinated)
+			f.SetCellValue("Samples", fmt.Sprintf("Q%d", row), sample.Volume)
+			f.SetCellValue("Samples", fmt.Sprintf("R%d", row), sample.Condition)
+			f.SetCellValue("Samples", fmt.Sprintf("S%d", row), sample.TotalSample)
 			row++
 		}
 	}
@@ -827,9 +821,7 @@ func GenerateSampleTemplateExcelWithTestServices(testServices []models.TestServi
 		"Hewan / Species",
 		"Pengawet",
 		"Kemasan",
-		"Tanggal Produksi",
 		"Volume",
-		"Tanggal Kadaluarsa",
 		"Jenis Kelamin",
 		"Umur",
 		"Unit Umur",
@@ -869,7 +861,7 @@ func GenerateSampleTemplateExcelWithTestServices(testServices []models.TestServi
 		}
 
 		dv := excelize.NewDataValidation(true)
-		dv.Sqref = "O2:O5000"
+		dv.Sqref = "M2:M5000"
 		dv.SetSqrefDropList(fmt.Sprintf("%s!$C$2:$C$%d", catalogSheet, len(testServices)+1))
 		if err := f.AddDataValidation(sheet, dv); err != nil {
 			return nil, err
@@ -885,9 +877,7 @@ func GenerateSampleTemplateExcelWithTestServices(testServices []models.TestServi
 				"Ayam",
 				"BATCH-2026-01",
 				"None",
-				"2026-05-01",
 				"5 ml",
-				"2026-05-03",
 				"Jantan",
 				1,
 				"hari",
@@ -912,9 +902,7 @@ func GenerateSampleTemplateExcelWithTestServices(testServices []models.TestServi
 			"Ayam",
 			"BATCH-2026-01",
 			"None",
-			"2026-05-01",
 			"5 ml",
-			"2026-05-03",
 			"Jantan",
 			1,
 			"hari",

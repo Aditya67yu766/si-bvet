@@ -138,14 +138,15 @@ func TestDeleteBimtekMagangApplicationWithAuditRemovesPaidBilling(t *testing.T) 
 		t.Fatal(err)
 	}
 	application := models.BimtekMagangApplication{
-		UserID:           customer.ID,
-		RequestType:      "magang",
-		Topic:            "Pengajuan untuk penghapusan admin",
-		Status:           "Surat Balasan Terkirim",
-		IdentityDocument: "/uploads/bimtek-magang/identity.pdf",
-		RequestLetter:    "/uploads/bimtek-magang/request.pdf",
-		ProposalDocument: "/uploads/bimtek-magang/proposal.pdf",
-		ReplyLetter:      "/uploads/bimtek-magang/reply.pdf",
+		UserID:            customer.ID,
+		RequestType:       "magang",
+		Topic:             "Pengajuan untuk penghapusan admin",
+		Status:            "Surat Balasan Terkirim",
+		IdentityDocument:  "/uploads/bimtek-magang/identity.pdf",
+		RequestLetter:     "/uploads/bimtek-magang/request.pdf",
+		ProposalDocument:  "/uploads/bimtek-magang/proposal.pdf",
+		ConsultationProof: "/uploads/bimtek-magang/consultation.png",
+		ReplyLetter:       "/uploads/bimtek-magang/reply.pdf",
 	}
 	if err := testDB.Create(&application).Error; err != nil {
 		t.Fatal(err)
@@ -170,8 +171,8 @@ func TestDeleteBimtekMagangApplicationWithAuditRemovesPaidBilling(t *testing.T) 
 	if err != nil {
 		t.Fatalf("delete application and paid billing: %v", err)
 	}
-	if len(locations) != 5 {
-		t.Fatalf("expected 5 file locations, got %d", len(locations))
+	if len(locations) != 6 {
+		t.Fatalf("expected 6 file locations, got %d", len(locations))
 	}
 
 	for _, model := range []interface{}{
@@ -237,9 +238,9 @@ func TestDeleteBimtekMagangApplicationWithAuditRejectsSharedFiles(t *testing.T) 
 	if err := testDB.Create(&customer).Error; err != nil {
 		t.Fatal(err)
 	}
-	sharedPath := "/uploads/bimtek-magang/shared.pdf"
-	first := models.BimtekMagangApplication{UserID: customer.ID, RequestType: "bimtek", Topic: "First", IdentityDocument: sharedPath, RequestLetter: "first-letter", ProposalDocument: "first-proposal"}
-	second := models.BimtekMagangApplication{UserID: customer.ID, RequestType: "bimtek", Topic: "Second", IdentityDocument: sharedPath, RequestLetter: "second-letter", ProposalDocument: "second-proposal"}
+	sharedPath := "/uploads/bimtek-magang/shared-consultation-proof.png"
+	first := models.BimtekMagangApplication{UserID: customer.ID, RequestType: "bimtek", Topic: "First", IdentityDocument: "first-identity", RequestLetter: "first-letter", ProposalDocument: "first-proposal", ConsultationProof: sharedPath}
+	second := models.BimtekMagangApplication{UserID: customer.ID, RequestType: "bimtek", Topic: "Second", IdentityDocument: "second-identity", RequestLetter: "second-letter", ProposalDocument: "second-proposal", ConsultationProof: sharedPath}
 	if err := testDB.Create(&first).Error; err != nil {
 		t.Fatal(err)
 	}

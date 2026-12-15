@@ -15,6 +15,8 @@ const DOCUMENTS = [
 ];
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const CONSULTATION_PROOF_FIELD = "consultation_proof";
+const CONSULTATION_PROOF_LABEL = "Bukti konsultasi (screenshot)";
 const MAX_PROOF_SIZE = 5 * 1024 * 1024;
 const FILE_ACCEPT = ".pdf,.doc,.docx,.jpg,.jpeg,.png";
 const PAYMENT_PROOF_ACCEPT = ".pdf,.jpg,.jpeg,.png";
@@ -66,6 +68,7 @@ export default function BimtekMagang() {
     end_date: "",
   });
   const [files, setFiles] = useState({});
+  const [consultationProof, setConsultationProof] = useState(null);
   const [consulted, setConsulted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -141,11 +144,20 @@ export default function BimtekMagang() {
         return;
       }
     }
+    if (!consultationProof) {
+      setError(`${CONSULTATION_PROOF_LABEL} wajib diunggah.`);
+      return;
+    }
+    if (consultationProof.size === 0 || consultationProof.size > MAX_FILE_SIZE) {
+      setError(`Ukuran ${CONSULTATION_PROOF_LABEL.toLowerCase()} harus lebih dari 0 dan maksimal 10 MB.`);
+      return;
+    }
 
     const formData = new FormData();
     Object.entries(form).forEach(([key, value]) => formData.append(key, value));
     formData.append("consulted", String(consulted));
     DOCUMENTS.forEach((document) => formData.append(document.name, files[document.name]));
+    formData.append(CONSULTATION_PROOF_FIELD, consultationProof);
 
     setSubmitting(true);
     try {
@@ -155,6 +167,7 @@ export default function BimtekMagang() {
       setSuccess("Permohonan berhasil diajukan. Status dan pembaruan permohonan dapat dilihat pada riwayat di bawah.");
       setForm({ request_type: "magang", topic: "", start_date: "", end_date: "" });
       setFiles({});
+      setConsultationProof(null);
       event.target.reset();
       await loadApplications();
       historyRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -345,6 +358,13 @@ export default function BimtekMagang() {
                 className="mt-3 block w-full text-sm text-gray-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#233B6E] file:px-3 file:py-2 file:font-semibold file:text-white hover:file:bg-[#1a2d56]" />
             </label>
           ))}
+          <label className="block rounded-xl border border-dashed border-[#AAB4C8] bg-[#F8F9FC] p-4">
+            <span className="block text-sm font-semibold text-[#233B6E]">{CONSULTATION_PROOF_LABEL} <span className="text-red-500">*</span></span>
+            <span className="mt-1 block text-xs text-gray-500">JPG, JPEG, atau PNG — maksimal 10 MB.</span>
+            <input required type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+              onChange={(event) => setConsultationProof(event.target.files?.[0] ?? null)}
+              className="mt-3 block w-full text-sm text-gray-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#233B6E] file:px-3 file:py-2 file:font-semibold file:text-white hover:file:bg-[#1a2d56]" />
+          </label>
         </div>
 
         <label className="flex items-start gap-3 rounded-xl bg-[#EEF0F8] p-4 text-sm leading-6 text-gray-700">

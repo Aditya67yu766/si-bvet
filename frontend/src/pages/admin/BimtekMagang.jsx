@@ -15,6 +15,7 @@ const DOCUMENTS = [
   { key: "identity", label: "Identitas" },
   { key: "request-letter", label: "Surat Permohonan" },
   { key: "proposal", label: "Proposal" },
+  { key: "consultation-proof", label: "Bukti Konsultasi" },
 ];
 
 function formatDate(value) {
@@ -312,7 +313,9 @@ export default function BimtekMagangApplications() {
                       </td>
                       <td className="px-4 py-4">
                         <div className="flex flex-col items-start gap-2">
-                          {DOCUMENTS.map((document) => {
+                          {DOCUMENTS.filter((document) => (
+                            document.key !== "consultation-proof" || application.consultation_proof_available
+                          )).map((document) => {
                             const key = `${application.id}-${document.key}`;
                             return (
                               <button key={document.key} type="button"

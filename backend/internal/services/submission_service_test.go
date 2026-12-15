@@ -422,6 +422,14 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			gomega.Expect(buf).ToNot(gomega.BeNil())
 			gomega.Expect(buf.Len()).To(gomega.BeNumerically(">", 0))
+
+			workbook, err := excelize.OpenReader(bytes.NewReader(buf.Bytes()))
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			rows, err := workbook.GetRows("SampleTemplate")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			for _, header := range rows[0] {
+				gomega.Expect(header).ToNot(gomega.BeElementOf("Tanggal Produksi", "Tanggal Kadaluarsa", "No. Surat Pelanggan", "No. Agenda"))
+			}
 		})
 
 		ginkgo.It("parses valid sample template rows", func() {
@@ -671,6 +679,84 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 			gomega.Expect(updatedSubmission.SampleTaker).To(gomega.Equal(initialSubmission.SampleTaker))
 			gomega.Expect(updatedSubmission.UserID).To(gomega.Equal(initialSubmission.UserID))
 			gomega.Expect(updatedSubmission.ProcessStatus).To(gomega.Equal(initialSubmission.ProcessStatus))
+		})
+	})
+
+	ginkgo.Describe("ExportSubmissionsExcel", func() {
+		ginkgo.It("omits removed submission and sample fields from the downloaded workbook", func() {
+			manufacturedDate := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+			expiryDate := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+			submission := models.Submission{
+				UserID:        21,
+				NoTicket:      "TCK-export-fields",
+				TypeService:   "regular",
+				PurposeOfTest: "diagnosis",
+				AgendaNo:      "REMOVE-AGENDA",
+				CustLetterNo:  "REMOVE-LETTER",
+				SamplesCount:  1,
+				ProcessStatus: "pending_verification",
+			}
+			gomega.Expect(db.DB.Create(&submission).Error).ToNot(gomega.HaveOccurred())
+			sample := models.Sample{
+				SubmissionID:   submission.ID,
+				SampleCodeCust: "SAMPLE-EXPORT",
+				SampleModel:    "Serum",
+				ProductionDate: &manufacturedDate,
+				ExpiredDate:    &expiryDate,
+				Sex:            "Jantan",
+				Age:            2,
+				UnitAge:        "tahun",
+				Owner:          "Pemilik Sampel",
+				TestType:       "Diagnostik",
+				LocationType:   "Kandang",
+				LocationSmpl:   "Bandung",
+				IsVaccinated:   "Ya",
+				Volume:         "5 ml",
+				Condition:      "Baik",
+				TotalSample:    1,
+			}
+			gomega.Expect(db.DB.Create(&sample).Error).ToNot(gomega.HaveOccurred())
+
+			buf, err := ExportSubmissionsExcel(dto.ExportSubmissionRequest{
+				SubmissionIDs: []uint{submission.ID},
+			}, "test")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			workbook, err := excelize.OpenReader(bytes.NewReader(buf.Bytes()))
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+			for _, sheetName := range workbook.GetSheetList() {
+				rows, err := workbook.GetRows(sheetName)
+				gomega.Expect(err).ToNot(gomega.HaveOccurred())
+				for _, row := range rows {
+					for _, cell := range row {
+						gomega.Expect(cell).ToNot(gomega.BeElementOf(
+							"Tanggal Produksi",
+							"Tanggal Kadaluarsa",
+							"No. Surat Pelanggan",
+							"No. Agenda",
+							"REMOVE-AGENDA",
+							"REMOVE-LETTER",
+							manufacturedDate.Format("2006-01-02"),
+							expiryDate.Format("2006-01-02"),
+						))
+					}
+				}
+			}
+
+			sampleRows, err := workbook.GetRows("Samples")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(sampleRows).To(gomega.HaveLen(2))
+			gomega.Expect(sampleRows[1][8]).To(gomega.Equal("Jantan"))
+			gomega.Expect(sampleRows[1][9]).To(gomega.Equal("2"))
+			gomega.Expect(sampleRows[1][10]).To(gomega.Equal("tahun"))
+			gomega.Expect(sampleRows[1][11]).To(gomega.Equal("Pemilik Sampel"))
+			gomega.Expect(sampleRows[1][12]).To(gomega.Equal("Diagnostik"))
+			gomega.Expect(sampleRows[1][13]).To(gomega.Equal("Kandang"))
+			gomega.Expect(sampleRows[1][14]).To(gomega.Equal("Bandung"))
+			gomega.Expect(sampleRows[1][15]).To(gomega.Equal("Ya"))
+			gomega.Expect(sampleRows[1][16]).To(gomega.Equal("5 ml"))
+			gomega.Expect(sampleRows[1][17]).To(gomega.Equal("Baik"))
+			gomega.Expect(sampleRows[1][18]).To(gomega.Equal("1"))
 		})
 	})
 })

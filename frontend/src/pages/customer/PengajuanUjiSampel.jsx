@@ -19,9 +19,8 @@ import {
   SPECIMEN_GROUPS,
   getSpecimensByGroup,
   getAnimalsByGroup,
-  PROVINCES,
 } from "../../utils/refData";
-​
+
 const EMPTY_SAMPLE = {
   sample_code_cust: "",
   sample_model: "",
@@ -30,8 +29,6 @@ const EMPTY_SAMPLE = {
   species: "",
   preservative: "",
   packaging: "",
-  production_date: "",
-  expired_date: "",
   sex: "",
   age: "",
   unit_age: "bulan",
@@ -42,7 +39,7 @@ const EMPTY_SAMPLE = {
   is_vaccinated: "Tidak Diketahui",
   test_services: [],
 };
-​
+
 // Download template
 const TEMPLATE_HEADERS = [
   "Kode Sampel",
@@ -52,8 +49,6 @@ const TEMPLATE_HEADERS = [
   "Hewan / Species",
   "Pengawet",
   "Kemasan",
-  "Tanggal Produksi",
-  "Tanggal Kadaluarsa",
   "Jenis Kelamin",
   "Umur",
   "Unit Umur",
@@ -63,7 +58,7 @@ const TEMPLATE_HEADERS = [
   "Lokasi Sampel",
   "Telah Divaksin",
 ];
-​
+
 const downloadTemplate = async () => {
   try {
     const res = await apiFetch("/customer/submissions/samples/template");
@@ -77,7 +72,9 @@ const downloadTemplate = async () => {
       URL.revokeObjectURL(url);
       return;
     }
-  } catch {}
+  } catch (error) {
+    console.warn("Gagal mengunduh template Excel; menggunakan template CSV.", error);
+  }
   const csv = TEMPLATE_HEADERS.join(",") + "\n";
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
@@ -87,9 +84,37 @@ const downloadTemplate = async () => {
   a.click();
   URL.revokeObjectURL(url);
 };
-​
-const rowToSample = (r, cartItems = []) => {
-  const rawUji = String(r[13] ?? "").trim();
+
+const TEMPLATE_FIELD_HEADERS = {
+  sample_code_cust: ["kodesampel", "samplecode", "samplecodecust"],
+  sample_model: ["modelsampel", "samplemodel"],
+  specimen_group: ["specimengroup", "kelompokspesimen"],
+  specimen_type: ["specimen", "specimentype", "jenisspesimen"],
+  species: ["hewanspecies", "species"],
+  preservative: ["pengawet", "preservative"],
+  packaging: ["kemasan", "packaging"],
+  sex: ["jeniskelamin", "sex"],
+  age: ["umur", "age"],
+  unit_age: ["unitumur", "unitage"],
+  owner: ["pemilikhewan", "owner"],
+  test_services: ["jenisuji", "testserviceids"],
+  location_type: ["jenislokasi", "locationtype"],
+  location_smpl: ["lokasisampel", "lokasipengambilan", "locationsmpl"],
+  is_vaccinated: ["telahdivaksin", "isvaccinated"],
+};
+
+const normalizeTemplateHeader = (value) =>
+  String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+const rowToSample = (row, cartItems = [], headers = []) => {
+  const valueFor = (field, fallbackIndex) => {
+    const aliases = TEMPLATE_FIELD_HEADERS[field];
+    const headerIndex = headers.findIndex((header) =>
+      aliases.includes(normalizeTemplateHeader(header)),
+    );
+    return String(row[headerIndex >= 0 ? headerIndex : fallbackIndex] ?? "").trim();
+  };
+  const rawUji = valueFor("test_services", 11);
   const test_services = rawUji
     ? rawUji
         .split(/[,;]+/)
@@ -101,57 +126,57 @@ const rowToSample = (r, cartItems = []) => {
         )
         .filter((v, i, arr) => arr.findIndex((x) => x.id === v.id) === i)
     : [];
-​
+
   return {
-    sample_code_cust: String(r[0] ?? "").trim(),
-    sample_model:     String(r[1] ?? "").trim(),
-    specimen_group:   String(r[2] ?? "").trim(),
-    specimen_type:    String(r[3] ?? "").trim(),
-    species:          String(r[4] ?? "").trim(),
-    preservative:     String(r[5] ?? "").trim(),
-    packaging:        String(r[6] ?? "").trim(),
-    production_date:  String(r[7] ?? "").trim(),
-    expired_date:     String(r[8] ?? "").trim(),
-    sex:              String(r[9] ?? "").trim(),
-    age:              String(r[10] ?? "").trim(),
-    unit_age:         String(r[11] ?? "bulan").trim() || "bulan",
-    owner:            String(r[12] ?? "").trim(),
-    location_type:    String(r[14] ?? "").trim(),
-    location_smpl:    String(r[15] ?? "").trim(),
-    is_vaccinated:    String(r[16] ?? "Tidak Diketahui").trim() || "Tidak Diketahui",
+    sample_code_cust: valueFor("sample_code_cust", 0),
+    sample_model: valueFor("sample_model", 1),
+    specimen_group: valueFor("specimen_group", 2),
+    specimen_type: valueFor("specimen_type", 3),
+    species: valueFor("species", 4),
+    preservative: valueFor("preservative", 5),
+    packaging: valueFor("packaging", 6),
+    sex: valueFor("sex", 7),
+    age: valueFor("age", 8),
+    unit_age: valueFor("unit_age", 9) || "bulan",
+    owner: valueFor("owner", 10),
+    location_type: valueFor("location_type", 12),
+    location_smpl: valueFor("location_smpl", 13),
+    is_vaccinated: valueFor("is_vaccinated", 14) || "Tidak Diketahui",
     test_services,
     sampling:         "",
   };
 };
-​
+
 const parseCSV = (file, cartItems, callback) => {
   const reader = new FileReader();
   reader.onload = (e) => {
     try {
       const lines = e.target.result.split("\n").filter((l) => l.trim());
       if (lines.length < 2) { callback(null, "File kosong."); return; }
+      const parseRow = (line) => {
+        const cols = [];
+        let cur = "", inQ = false;
+        for (const ch of line) {
+          if (ch === '"') inQ = !inQ;
+          else if (ch === "," && !inQ) { cols.push(cur.trim()); cur = ""; }
+          else cur += ch;
+        }
+        cols.push(cur.trim());
+        return cols;
+      };
+      const headers = parseRow(lines[0]);
       const rows = lines
         .slice(1)
-        .map((line) => {
-          const cols = [];
-          let cur = "", inQ = false;
-          for (const ch of line) {
-            if (ch === '"') inQ = !inQ;
-            else if (ch === "," && !inQ) { cols.push(cur.trim()); cur = ""; }
-            else cur += ch;
-          }
-          cols.push(cur.trim());
-          return cols;
-        })
+        .map(parseRow)
         .filter((r) => r[0] && String(r[0]).trim());
-      callback(rows.map((r) => rowToSample(r, cartItems)), null);
+      callback(rows.map((r) => rowToSample(r, cartItems, headers)), null);
     } catch (err) {
       callback(null, "Gagal membaca CSV: " + err.message);
     }
   };
   reader.readAsText(file, "UTF-8");
 };
-​
+
 const parseXLSX = (file, cartItems, callback) => {
   const reader = new FileReader();
   reader.onload = (e) => {
@@ -164,14 +189,14 @@ const parseXLSX = (file, cartItems, callback) => {
         .slice(1)
         .filter((r) => r[0] !== undefined && String(r[0]).trim() !== "");
       if (dataRows.length === 0) { callback(null, "Tidak ada data sampel di file."); return; }
-      callback(dataRows.map((r) => rowToSample(r, cartItems)), null);
+      callback(dataRows.map((r) => rowToSample(r, cartItems, allRows[0])), null);
     } catch (err) {
       callback(null, "Gagal membaca XLSX: " + err.message);
     }
   };
   reader.readAsArrayBuffer(file);
 };
-​
+
 const parseFile = (file, cartItems, callback) => {
   const ext = file.name.split(".").pop().toLowerCase();
   apiFetch("/customer/test-services")
@@ -190,7 +215,7 @@ const parseFile = (file, cartItems, callback) => {
       else parseCSV(file, cartItems, callback);
     });
 };
-​
+
 const STEP_ICONS = [
   <svg
     viewBox="0 0 24 24"
@@ -232,7 +257,7 @@ const STEP_ICONS = [
     <circle cx="12" cy="7" r="4" />
   </svg>,
 ];
-​
+
 function StepBar({ step }) {
   const steps = ["Data Pengajuan", "Data Sampel", "Data Pelanggan"];
   return (
@@ -291,7 +316,7 @@ function StepBar({ step }) {
     </div>
   );
 }
-​
+
 function Field({ label, required, hint, children }) {
   return (
     <div className="flex flex-col gap-1.5">
@@ -304,13 +329,13 @@ function Field({ label, required, hint, children }) {
     </div>
   );
 }
-​
+
 function Input({ value, onChange, placeholder, type = "text", disabled }) {
   const base =
     "w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm outline-none " +
     "transition placeholder-gray-400 disabled:bg-gray-50 disabled:text-gray-500 " +
     "focus:ring-2 focus:ring-[#233B6E]/25 focus:border-[#233B6E]";
-​
+
   if (type === "date") {
     return (
       <div className="relative w-full">
@@ -338,7 +363,7 @@ function Input({ value, onChange, placeholder, type = "text", disabled }) {
       </div>
     );
   }
-​
+
   return (
     <input
       type={type}
@@ -350,7 +375,7 @@ function Input({ value, onChange, placeholder, type = "text", disabled }) {
     />
   );
 }
-​
+
 function Select({ value, onChange, options, placeholder, disabled }) {
   return (
     <div className="relative">
@@ -383,18 +408,18 @@ function Select({ value, onChange, options, placeholder, disabled }) {
     </div>
   );
 }
-​
+
 function SearchableSelect({ value, onChange, options, placeholder }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const ref = useRef(null);
-​
+
   const filtered = search
     ? options
         .filter((o) => o.name.toLowerCase().includes(search.toLowerCase()))
         .slice(0, 60)
     : options.slice(0, 80);
-​
+
   useEffect(() => {
     const fn = (e) => {
       if (ref.current && !ref.current.contains(e.target)) setOpen(false);
@@ -402,7 +427,7 @@ function SearchableSelect({ value, onChange, options, placeholder }) {
     document.addEventListener("mousedown", fn);
     return () => document.removeEventListener("mousedown", fn);
   }, []);
-​
+
   return (
     <div className="relative" ref={ref}>
       <button
@@ -482,19 +507,19 @@ function SearchableSelect({ value, onChange, options, placeholder }) {
     </div>
   );
 }
-​
+
 /* Pilih Pengujian */
 function MultiSelectPengujian({ selected, onChange, cartItems }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const ref = useRef(null);
-​
+
   const filtered = search
     ? cartItems.filter((s) =>
         s.test_name?.toLowerCase().includes(search.toLowerCase()),
       )
     : cartItems;
-​
+
   useEffect(() => {
     const fn = (e) => {
       if (ref.current && !ref.current.contains(e.target)) setOpen(false);
@@ -502,14 +527,14 @@ function MultiSelectPengujian({ selected, onChange, cartItems }) {
     document.addEventListener("mousedown", fn);
     return () => document.removeEventListener("mousedown", fn);
   }, []);
-​
+
   const toggle = (svc) => {
     const has = selected.some((x) => x.id === svc.id);
     onChange(
       has ? selected.filter((x) => x.id !== svc.id) : [...selected, svc],
     );
   };
-​
+
   return (
     <div className="relative" ref={ref}>
       <button
@@ -633,33 +658,7 @@ function MultiSelectPengujian({ selected, onChange, cartItems }) {
     </div>
   );
 }
-​
-/* Wilayah */
-const WILAYAH_APIS = [
-  "https://emsifa.github.io/api-wilayah-indonesia/api",
-  "https://ibnux.github.io/data-indonesia",
-];
-​
-async function fetchWilayah(path, altPath) {
-  try {
-    const r = await fetch(`${WILAYAH_APIS[0]}/${path}`);
-    if (r.ok) {
-      const d = await r.json();
-      const arr = Array.isArray(d) ? d : (d.data ?? []);
-      if (arr.length > 0) return arr;
-    }
-  } catch {}
-  try {
-    const r = await fetch(`${WILAYAH_APIS[1]}/${altPath ?? path}`);
-    if (r.ok) {
-      const d = await r.json();
-      const arr = Array.isArray(d) ? d : [];
-      return arr.map((x) => ({ code: x.id ?? x.code, name: x.nama ?? x.name }));
-    }
-  } catch {}
-  return [];
-}
-​
+
 function NavButtons({ step, onBack, onNext }) {
   return (
     <div className="flex items-center justify-between pt-4 border-t border-gray-100 mt-4">
@@ -709,7 +708,7 @@ function NavButtons({ step, onBack, onNext }) {
     </div>
   );
 }
-​
+
 export default function PengajuanUjiSampel() {
   const navigate = useNavigate();
   const [cartItems, setCartItems] = useState(() => getCart());
@@ -718,7 +717,7 @@ export default function PengajuanUjiSampel() {
   const [submitting, setSubmitting] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [docFiles, setDocFiles] = useState([]);
-​
+
   /* Step 1 */
   const [step1, setStep1] = useState({
     type_service: "",
@@ -727,13 +726,11 @@ export default function PengajuanUjiSampel() {
     date_of_receive: "",
     courier_name: "",
     courier_contact: "",
-    cust_letter_no: "",
     id_isikhnas: "",
-    agenda_no: "",
     diagnosis_required: false,
     notes: "",
   });
-​
+
   /* Step 2 */
   const [samples, setSamples] = useState([{ ...EMPTY_SAMPLE }]);
   const SAMPLES_PER_PAGE = 5;
@@ -742,7 +739,7 @@ export default function PengajuanUjiSampel() {
   const [parseMsg, setParseMsg] = useState("");
   const [showImport, setShowImport] = useState(false);
   const xlsxRef = useRef();
-​
+
   /* Step 3 */
   const [profile, setProfile] = useState(null);
   const [step3, setStep3] = useState({
@@ -760,13 +757,13 @@ export default function PengajuanUjiSampel() {
     lhu_receiver: "",
     lhu_contact: "",
   });
-​
+
   useEffect(() => {
     apiFetch("/profile")
       .then((r) => r.json())
       .then((data) => {
         const prof = data.profile ?? data;
-​
+
         let user, c;
         if (prof.fullname || prof.email) {
           user = prof;
@@ -775,7 +772,7 @@ export default function PengajuanUjiSampel() {
           user = prof.User ?? {};
           c    = prof;
         }
-​
+
         setProfile({ ...user });
         setStep3({
           fullname:     user.fullname     ?? "",
@@ -795,14 +792,14 @@ export default function PengajuanUjiSampel() {
       })
       .catch(() => {});
   }, []);
-​
+
   const setS1 = (k) => (e) =>
     setStep1((p) => ({
       ...p,
       [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value,
     }));
   const setS3 = (k) => (e) => setStep3((p) => ({ ...p, [k]: e.target.value }));
-​
+
   const setSample = (i, k, v) =>
     setSamples((prev) => {
       const next = [...prev];
@@ -822,7 +819,7 @@ export default function PengajuanUjiSampel() {
       setSamplePage((pg) => Math.min(pg, maxPage));
       return next;
     });
-​
+
   const validate = () => {
     if (step === 1) {
       if (!step1.type_service) return "Jenis layanan wajib dipilih.";
@@ -856,7 +853,7 @@ export default function PengajuanUjiSampel() {
     }
     return null;
   };
-​
+
   const handleNext = () => {
     const err = validate();
     if (err) {
@@ -870,13 +867,13 @@ export default function PengajuanUjiSampel() {
       setShowPreview(true);
     }
   };
-​
+
   const handleBack = () => {
     setError("");
     if (showPreview) setShowPreview(false);
     else setStep((s) => s - 1);
   };
-​
+
   const handleSubmit = async () => {
     setSubmitting(true);
     setError("");
@@ -891,8 +888,6 @@ export default function PengajuanUjiSampel() {
         batch: s.batch,
         preservative: s.preservative,
         packaging: s.packaging,
-        production_date: s.production_date,
-        expired_date: s.expired_date,
         sex: s.sex,
         age: s.age ? Number(s.age) : undefined,
         unit_age: s.unit_age,
@@ -906,7 +901,7 @@ export default function PengajuanUjiSampel() {
         condition: s.condition,
         tests: s.test_services?.map((t) => ({ test_service_id: t.id })),
       }));
-​
+
       const fd = new FormData();
       fd.append("type_service", step1.type_service);
       fd.append("purpose_of_test", step1.purpose_of_test);
@@ -914,9 +909,7 @@ export default function PengajuanUjiSampel() {
       if (step1.date_of_receive) fd.append("date_of_receive", step1.date_of_receive);
       if (step1.courier_name) fd.append("courier_name", step1.courier_name);
       if (step1.courier_contact) fd.append("courier_contact", step1.courier_contact);
-      if (step1.cust_letter_no) fd.append("cust_letter_no", step1.cust_letter_no);
       if (step1.id_isikhnas) fd.append("id_isikhnas", step1.id_isikhnas);
-      if (step1.agenda_no) fd.append("agenda_no", step1.agenda_no);
       fd.append("diagnosis_required", String(step1.diagnosis_required));
       if (step1.notes) fd.append("notes", step1.notes);
       fd.append(
@@ -924,10 +917,10 @@ export default function PengajuanUjiSampel() {
         String(samples.reduce((a, s) => a + (Number(s.total_sample) || 1), 0)),
       );
       fd.append("samples", JSON.stringify(samplesPayload));
-​
+
       // Dokumen pendukung
       docFiles.forEach((f) => fd.append("attachment_doc", f));
-​
+
       const res = await apiFetch("/customer/submissions", {
         method: "POST",
         body: fd,
@@ -936,14 +929,14 @@ export default function PengajuanUjiSampel() {
         const d = await res.json();
         throw new Error(d.error ?? d.message ?? "Gagal mengirim pengajuan.");
       }
-​
+
       const usedTestIds = new Set();
       samples.forEach((s) => {
         (s.test_services ?? []).forEach((t) => usedTestIds.add(t.id));
       });
       usedTestIds.forEach((id) => removeFromCart(id));
       window.dispatchEvent(new Event("cart-updated"));
-​
+
       try {
         const myRes = await apiFetch("/customer/submissions/my");
         const myJson = await myRes.json();
@@ -961,9 +954,10 @@ export default function PengajuanUjiSampel() {
             }),
           );
         }
-      } catch {
+      } catch (error) {
+        console.warn("Gagal menyimpan draf pengajuan.", error);
       }
-​
+
       try {
         await updateProfile({
           fullname:             step3.fullname    || undefined,
@@ -980,9 +974,10 @@ export default function PengajuanUjiSampel() {
           lhu_receiver_contact: step3.lhu_contact     || undefined,
           // institution tidak ada di ProfileRequest backend
         });
-      } catch {
+      } catch (error) {
+        console.warn("Pengajuan terkirim, tetapi profil pelanggan gagal diperbarui.", error);
       }
-​
+
       navigate("/customer/pengajuan-saya");
     } catch (e) {
       setError(e.message);
@@ -990,7 +985,7 @@ export default function PengajuanUjiSampel() {
       setSubmitting(false);
     }
   };
-​
+
   /* Pratinjau */
   if (showPreview)
     return (
@@ -1021,13 +1016,13 @@ export default function PengajuanUjiSampel() {
                 Pratinjau Pengajuan Sampel
               </h2>
             </div>
-​
+
             {error && (
               <div className="bg-red-50 border border-red-200 text-red-600 text-sm rounded-xl px-4 py-3">
                 {error}
               </div>
             )}
-​
+
             <section>
               <p className="text-xs font-bold text-[#415F9D] uppercase tracking-wider mb-3">
                 Data Pengajuan
@@ -1040,9 +1035,7 @@ export default function PengajuanUjiSampel() {
                   { label: "Tanggal Terima", val: step1.date_of_receive || "-" },
                   { label: "Nama Kurir", val: step1.courier_name || "-" },
                   { label: "Kontak Kurir", val: step1.courier_contact || "-" },
-                  { label: "No. Surat Pelanggan", val: step1.cust_letter_no || "-" },
                   { label: "ID iSIKHNAS", val: step1.id_isikhnas || "-" },
-                  { label: "No. Agenda", val: step1.agenda_no || "-" },
                   {
                     label: "Perlu Diagnosis",
                     val: step1.diagnosis_required ? "Ya" : "Tidak",
@@ -1075,7 +1068,7 @@ export default function PengajuanUjiSampel() {
                 )}
               </div>
             </section>
-​
+
             <section className="border-t border-gray-100 pt-4">
               <p className="text-xs font-bold text-[#415F9D] uppercase tracking-wider mb-3">
                 Data Sampel ({samples.length} sampel)
@@ -1100,8 +1093,6 @@ export default function PengajuanUjiSampel() {
                       { label: "Hewan / Species",     val: s.species },
                       { label: "Pengawet",            val: s.preservative },
                       { label: "Kemasan",             val: s.packaging },
-                      { label: "Tanggal Produksi",    val: s.production_date },
-                      { label: "Tanggal Kadaluarsa",  val: s.expired_date },
                       { label: "Jenis Kelamin",       val: s.sex },
                       { label: "Umur",                val: s.age ? `${s.age} ${s.unit_age ?? ""}`.trim() : "-" },
                       { label: "Pemilik Hewan",       val: s.owner },
@@ -1115,7 +1106,7 @@ export default function PengajuanUjiSampel() {
                       </div>
                     ))}
                   </div>
-​
+
                   {/* Jenis Pengujian */}
                   {s.test_services?.length > 0 && (
                     <div className="mt-3 pt-2 border-t border-gray-200">
@@ -1133,7 +1124,7 @@ export default function PengajuanUjiSampel() {
                 </div>
                 );
               })}
-​
+
               {samples.length > SAMPLES_PER_PAGE &&
                 (() => {
                   const totalPages = Math.ceil(
@@ -1192,7 +1183,7 @@ export default function PengajuanUjiSampel() {
                   );
                 })()}
             </section>
-​
+
             <section className="border-t border-gray-100 pt-4">
               <p className="text-xs font-bold text-[#415F9D] uppercase tracking-wider mb-3">
                 Data Pelanggan
@@ -1300,7 +1291,7 @@ export default function PengajuanUjiSampel() {
               </tr>
             </tfoot>
           </table>
-​
+
           <div className="sm:hidden divide-y divide-gray-100">
             {estLines.map((l, i) => (
               <div key={i} className="flex justify-between gap-3 py-2.5">
@@ -1328,7 +1319,7 @@ export default function PengajuanUjiSampel() {
 </section>
           </div>
         </div>
-​
+
         <div className="flex items-center justify-between">
           <p className="text-xs text-gray-400 italic">
             Silahkan periksa kembali data sebelum pengajuan
@@ -1388,16 +1379,16 @@ export default function PengajuanUjiSampel() {
         </div>
       </div>
     );
-​
+
   /* ── Step Formulir ── */
   return (
     <div className="max-w-4xl mx-auto space-y-4">
       <h1 className="text-xl font-bold text-[#233B6E]">Pengajuan Uji Sampel</h1>
-​
+
       <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5">
         <StepBar step={step} />
       </div>
-​
+
       <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
         <div className="h-1 bg-[#233B6E]" />
         <div className="p-6">
@@ -1409,7 +1400,7 @@ export default function PengajuanUjiSampel() {
               {error}
             </div>
           )}
-​
+
           {/* Step 1 */}
           {step === 1 && (
             <div className="space-y-4">
@@ -1447,25 +1438,11 @@ export default function PengajuanUjiSampel() {
                     onChange={setS1("date_of_receive")}
                   />
                 </Field>
-                <Field label="No. Surat Pelanggan">
-                  <Input
-                    value={step1.cust_letter_no}
-                    onChange={setS1("cust_letter_no")}
-                    placeholder="cth: 001/SURAT/2026"
-                  />
-                </Field>
                 <Field label="ID iSIKHNAS">
                   <Input
                     value={step1.id_isikhnas}
                     onChange={setS1("id_isikhnas")}
                     placeholder="ID iSIKHNAS (jika ada)"
-                  />
-                </Field>
-                <Field label="No. Agenda">
-                  <Input
-                    value={step1.agenda_no}
-                    onChange={setS1("agenda_no")}
-                    placeholder="Nomor agenda"
                   />
                 </Field>
                 <Field label="Nama Kurir">
@@ -1507,7 +1484,7 @@ export default function PengajuanUjiSampel() {
                     focus:ring-2 focus:ring-[#233B6E]/25 focus:border-[#233B6E]"
                 />
               </Field>
-​
+
               <Field
                 label={
                   <>
@@ -1605,7 +1582,7 @@ export default function PengajuanUjiSampel() {
               </Field>
             </div>
           )}
-​
+
           {/* Step 2 */}
           {step === 2 && (
             <div className="space-y-5">
@@ -1619,7 +1596,7 @@ export default function PengajuanUjiSampel() {
                   </span>
                 )}
               </div>
-​
+
               <div
                 className="border border-gray-200 rounded-xl px-4 py-3
                 flex items-center justify-between gap-3 flex-wrap"
@@ -1697,11 +1674,11 @@ export default function PengajuanUjiSampel() {
                           const unique = [...new Map(allFromFile.map((t) => [t.id, t])).values()];
                           unique.forEach((svc) => addToCart(svc));
                           if (unique.length > 0) setCartItems(getCart());
-​
+
                           setSamples(
                             parsed.length > 0 ? parsed : [{ ...EMPTY_SAMPLE }],
                           );
-​
+
                           const addedCount = unique.filter(
                             (svc) => !cartItems.some((c) => c.id === svc.id)
                           ).length;
@@ -1718,7 +1695,7 @@ export default function PengajuanUjiSampel() {
                   </div>
                 )}
               </div>
-​
+
               {parseMsg && (
                 <p
                   className={`text-xs font-medium px-1
@@ -1733,7 +1710,7 @@ export default function PengajuanUjiSampel() {
                   {parseMsg}
                 </p>
               )}
-​
+
               {samples.map((s, i) => {
                 if (
                   i < (samplePage - 1) * SAMPLES_PER_PAGE ||
@@ -1770,7 +1747,7 @@ export default function PengajuanUjiSampel() {
                       </button>
                     )}
                   </div>
-​
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <Field label="Kode Sampel Pelanggan" required>
                       <Input
@@ -1868,24 +1845,6 @@ export default function PengajuanUjiSampel() {
                         placeholder="Pilih kemasan"
                       />
                     </Field>
-                    <Field label="Tanggal Produksi">
-                      <Input
-                        type="date"
-                        value={s.production_date}
-                        onChange={(e) =>
-                          setSample(i, "production_date", e.target.value)
-                        }
-                      />
-                    </Field>
-                    <Field label="Tanggal Kadaluarsa">
-                      <Input
-                        type="date"
-                        value={s.expired_date}
-                        onChange={(e) =>
-                          setSample(i, "expired_date", e.target.value)
-                        }
-                      />
-                    </Field>
                     <Field label="Jenis Kelamin">
                       <Select
                         value={s.sex}
@@ -1951,7 +1910,7 @@ export default function PengajuanUjiSampel() {
                       />
                     </Field>
                   </div>
-​
+
                   <Field
                     label="Jenis Pengujian Sampel"
                     required
@@ -1984,7 +1943,7 @@ export default function PengajuanUjiSampel() {
                 </div>
                 );
               })}
-​
+
               {samples.length > SAMPLES_PER_PAGE &&
                 (() => {
                   const totalPages = Math.ceil(
@@ -2042,7 +2001,7 @@ export default function PengajuanUjiSampel() {
                     </div>
                   );
                 })()}
-​
+
               <button
                 onClick={addSample}
                 className="w-full border-2 border-dashed border-[#233B6E]/30
@@ -2062,7 +2021,7 @@ export default function PengajuanUjiSampel() {
                 </svg>
                 Tambah Sampel
               </button>
-​
+
               {/* Estimasi Harga */}
               {(() => {
                 const rupiah = (n) =>
@@ -2164,7 +2123,7 @@ export default function PengajuanUjiSampel() {
               })()}
             </div>
           )}
-​
+
           {/* Step 3 */}
           {step === 3 && (
             <div className="space-y-4">
@@ -2249,7 +2208,7 @@ export default function PengajuanUjiSampel() {
               </div>
             </div>
           )}
-​
+
           <NavButtons step={step} onBack={handleBack} onNext={handleNext} />
         </div>
       </div>

@@ -39,11 +39,12 @@ func (h *BimtekMagangHandler) Create(c *gin.Context) {
 		return
 	}
 
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32*1024*1024)
-	if err := c.Request.ParseMultipartForm(32 * 1024 * 1024); err != nil {
+	const maxRequestSize = 42 * 1024 * 1024
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestSize)
+	if err := c.Request.ParseMultipartForm(maxRequestSize); err != nil {
 		var maxBytesError *http.MaxBytesError
 		if errors.As(err, &maxBytesError) {
-			utils.ErrorResponse(c, http.StatusRequestEntityTooLarge, "Ukuran total unggahan maksimal 32 MB.")
+			utils.ErrorResponse(c, http.StatusRequestEntityTooLarge, "Ukuran total unggahan maksimal 42 MB.")
 			return
 		}
 		utils.ErrorResponse(c, http.StatusBadRequest, "Format formulir unggahan tidak valid.")
@@ -109,6 +110,11 @@ func (h *BimtekMagangHandler) Create(c *gin.Context) {
 		utils.ErrorResponse(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	consultationProof, err := h.requiredConsultationProof(c, "consultation_proof")
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	identityPath, err := h.fileStorage.SaveBimtekMagangDocument(c.Request.Context(), identity)
 	if err != nil {
@@ -125,15 +131,21 @@ func (h *BimtekMagangHandler) Create(c *gin.Context) {
 		utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal menyimpan proposal.")
 		return
 	}
+	consultationProofPath, err := h.fileStorage.SaveBimtekMagangDocument(c.Request.Context(), consultationProof)
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal menyimpan bukti konsultasi.")
+		return
+	}
 
 	application, err := services.CreateBimtekMagangApplication(userID, services.BimtekMagangApplicationInput{
-		RequestType:      requestType,
-		Topic:            topic,
-		StartDate:        startDate,
-		EndDate:          endDate,
-		IdentityDocument: identityPath,
-		RequestLetter:    requestLetterPath,
-		ProposalDocument: proposalPath,
+		RequestType:       requestType,
+		Topic:             topic,
+		StartDate:         startDate,
+		EndDate:           endDate,
+		IdentityDocument:  identityPath,
+		RequestLetter:     requestLetterPath,
+		ProposalDocument:  proposalPath,
+		ConsultationProof: consultationProofPath,
 	})
 	if err != nil {
 		utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal menyimpan pengajuan BIMTEK/Magang.")
@@ -144,19 +156,28 @@ func (h *BimtekMagangHandler) Create(c *gin.Context) {
 }
 
 func (h *BimtekMagangHandler) requiredDocument(c *gin.Context, field string) (*multipart.FileHeader, error) {
+	return h.requiredFile(c, field, "Format dokumen harus PDF, DOC, DOCX, JPG, JPEG, atau PNG.", ".pdf", ".doc", ".docx", ".jpg", ".jpeg", ".png")
+}
+
+func (h *BimtekMagangHandler) requiredConsultationProof(c *gin.Context, field string) (*multipart.FileHeader, error) {
+	return h.requiredFile(c, field, "Bukti konsultasi harus berupa JPG, JPEG, atau PNG.", ".jpg", ".jpeg", ".png")
+}
+
+func (h *BimtekMagangHandler) requiredFile(c *gin.Context, field, formatError string, extensions ...string) (*multipart.FileHeader, error) {
 	file, err := c.FormFile(field)
 	if err != nil {
-		return nil, errors.New("Semua dokumen wajib diunggah.")
+		return nil, errors.New("Dokumen wajib diunggah.")
 	}
 	if file.Size == 0 || file.Size > maxBimtekMagangDocumentSize {
 		return nil, errors.New("Ukuran setiap dokumen harus lebih dari 0 dan maksimal 10 MB.")
 	}
-	switch strings.ToLower(filepath.Ext(file.Filename)) {
-	case ".pdf", ".doc", ".docx", ".jpg", ".jpeg", ".png":
-		return file, nil
-	default:
-		return nil, errors.New("Format dokumen harus PDF, DOC, DOCX, JPG, JPEG, atau PNG.")
+	extension := strings.ToLower(filepath.Ext(file.Filename))
+	for _, allowedExtension := range extensions {
+		if extension == allowedExtension {
+			return file, nil
+		}
 	}
+	return nil, errors.New(formatError)
 }
 
 func (h *BimtekMagangHandler) GetMyApplications(c *gin.Context) {
@@ -353,6 +374,12 @@ func (h *BimtekMagangHandler) GetDocument(c *gin.Context) {
 		location = application.RequestLetter
 	case "proposal":
 		location = application.ProposalDocument
+	case "consultation-proof":
+		if application.ConsultationProof == "" {
+			utils.ErrorResponse(c, http.StatusNotFound, "Bukti konsultasi belum tersedia.")
+			return
+		}
+		location = application.ConsultationProof
 	case "reply-letter":
 		if application.ReplyLetter == "" {
 			utils.ErrorResponse(c, http.StatusNotFound, "Surat balasan belum tersedia.")

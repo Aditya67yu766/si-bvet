@@ -1,6 +1,6 @@
 // Data referensi dari template Excel SI-BVET
 export const TYPE_SERVICE  = ["Aktif", "Pasif"];
-export const PURPOSE       = ["Surveilans", "Diagnosa", "Monitoring", "Penelitian", "Lainnya"];
+export const PURPOSE       = ["Diagnostik", "Influenza Virus Monitoring", "Kesmavet", "Kompartemen", "Penelitian", "Pengawasan", "Penyidikan", "Profisiensi", "Surveilans", "Uji Banding"];
 export const SAMPLE_MODELS = ["Mamalia", "Unggas", "Rabies", "Model Lain"];
 export const UNIT_AGES     = ["hari", "minggu", "bulan", "tahun"];
 export const VACCINATED    = ["Ya", "Tidak", "Tidak Diketahui"];

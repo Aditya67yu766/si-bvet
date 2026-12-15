@@ -99,8 +99,8 @@ func DeleteBimtekMagangApplicationWithAudit(
 		if len(fileLocations) > 0 {
 			var otherApplications int64
 			if err := tx.Model(&models.BimtekMagangApplication{}).
-				Where("id <> ? AND (identity_document IN ? OR request_letter IN ? OR proposal_document IN ? OR reply_letter IN ?)",
-					id, fileLocations, fileLocations, fileLocations, fileLocations).
+				Where("id <> ? AND (identity_document IN ? OR request_letter IN ? OR proposal_document IN ? OR consultation_proof IN ? OR reply_letter IN ?)",
+					id, fileLocations, fileLocations, fileLocations, fileLocations, fileLocations).
 				Count(&otherApplications).Error; err != nil {
 				return err
 			}
@@ -168,8 +168,8 @@ var ErrBimtekMagangDeleteActorNotAuthorized = errors.New("admin is not authorize
 var ErrBimtekMagangApplicationFilesShared = errors.New("bimtek/magang application files are referenced by other records")
 
 func uniqueBimtekMagangFileLocations(application models.BimtekMagangApplication, billing models.BimtekMagangBilling, hasBilling bool) []string {
-	locations := make([]string, 0, 5)
-	seen := make(map[string]struct{}, 5)
+	locations := make([]string, 0, 6)
+	seen := make(map[string]struct{}, 6)
 	add := func(location string) {
 		location = strings.TrimSpace(location)
 		if location == "" {
@@ -185,6 +185,7 @@ func uniqueBimtekMagangFileLocations(application models.BimtekMagangApplication,
 	add(application.IdentityDocument)
 	add(application.RequestLetter)
 	add(application.ProposalDocument)
+	add(application.ConsultationProof)
 	add(application.ReplyLetter)
 	if hasBilling {
 		add(billing.ProofPayment)

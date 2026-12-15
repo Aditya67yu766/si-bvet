@@ -157,6 +157,7 @@ func AttachBimtekMagangBillings(applications []models.BimtekMagangApplication) e
 		billingsByApplicationID[billings[i].ApplicationID] = &billings[i]
 	}
 	for i := range applications {
+		applications[i].ConsultationProofAvailable = applications[i].ConsultationProof != ""
 		applications[i].ReplyLetterAvailable = applications[i].ReplyLetter != ""
 		applications[i].Billing = billingsByApplicationID[applications[i].ID]
 	}
