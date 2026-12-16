@@ -98,6 +98,24 @@ func (s *S3DocumentStorage) SaveSampleTemplateFile(ctx context.Context, fileHead
 	return s.saveMultipartFile(ctx, "submission-sample-templates", fileHeader)
 }
 
+func (s *S3DocumentStorage) ReadSampleTemplateFile(ctx context.Context, location string) ([]byte, error) {
+	bucketName, objectKey, ok := parseS3Location(location)
+	if !ok || bucketName != s.bucketName || !isSampleTemplateObjectName(objectKey) {
+		return nil, fmt.Errorf("invalid S3 sample template location")
+	}
+
+	result, err := s.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(bucketName),
+		Key:    aws.String(objectKey),
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer result.Body.Close()
+
+	return readSampleTemplateBytes(result.Body)
+}
+
 func (s *S3DocumentStorage) ResolveDownloadLocation(ctx context.Context, location string) (string, error) {
 	if location == "" {
 		return "", nil

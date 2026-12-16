@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"si-bvet/internal/utils"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -25,6 +27,9 @@ import (
 
 const maxSubmissionDraftPayloadSize = 5 * 1024 * 1024
 const maxSampleTemplateOptionsPayloadSize = 2 * 1024 * 1024
+const sampleTemplateDownloadTimeout = 30 * time.Second
+
+var sampleTemplateHTTPClient = &http.Client{Timeout: sampleTemplateDownloadTimeout}
 
 type SubmissionHandler struct {
 	Service     services.SubmissionServiceInterface
@@ -654,33 +659,38 @@ func (h *SubmissionHandler) DownloadSampleTemplate(c *gin.Context) {
 	}
 
 	if uploadedTemplate != nil {
-		templateBytes, err := h.readUploadedTemplateBytes(c, uploadedTemplate.FilePath)
-		if err != nil {
-			utils.ErrorResponse(c, http.StatusInternalServerError, fmt.Sprintf("failed to read uploaded template: %v", err))
+		templateBytes, readErr := h.readUploadedTemplateBytes(c, uploadedTemplate.FilePath)
+		if readErr != nil {
+			log.Printf(
+				"[WARN] gagal membaca template sampel unggahan %d (%s): %v; menggunakan template default",
+				uploadedTemplate.ID,
+				uploadedTemplate.FilePath,
+				readErr,
+			)
+		} else {
+			fileBuffer, err := h.Service.ApplyTestServicesToUploadedTemplate(templateBytes, testServiceIDs)
+			if err != nil {
+				utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
+				return
+			}
+
+			fileName := uploadedTemplate.FileName
+			if strings.TrimSpace(fileName) == "" {
+				fileName = "sample_template.xlsx"
+			}
+
+			c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", fileName))
+			c.Data(
+				http.StatusOK,
+				"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+				fileBuffer.Bytes(),
+			)
 			return
 		}
-
-		fileBuffer, err := h.Service.ApplyTestServicesToUploadedTemplate(templateBytes, testServiceIDs)
-		if err != nil {
-			utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
-			return
-		}
-
-		fileName := uploadedTemplate.FileName
-		if strings.TrimSpace(fileName) == "" {
-			fileName = "sample_template.xlsx"
-		}
-
-		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", fileName))
-		c.Data(
-			http.StatusOK,
-			"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-			fileBuffer.Bytes(),
-		)
-		return
 	}
 
-	// Jika tidak ada template yang diupload, gunakan template default
+	// Jika tidak ada template yang diupload atau file template tidak dapat dibaca,
+	// gunakan template default agar pengguna tetap bisa mengunduh formulir.
 	if len(testServiceIDs) > 0 {
 		fileBuffer, err := h.Service.GetSampleTemplateWithTestServices(testServiceIDs)
 		if err != nil {
@@ -734,24 +744,30 @@ func (h *SubmissionHandler) DownloadSampleTemplateWithDropdownOptions(c *gin.Con
 	var fileBuffer *bytes.Buffer
 	fileName := "sample_template.xlsx"
 	if uploadedTemplate != nil {
-		templateBytes, err := h.readUploadedTemplateBytes(c, uploadedTemplate.FilePath)
-		if err != nil {
-			utils.ErrorResponse(c, http.StatusInternalServerError, fmt.Sprintf("failed to read uploaded template: %v", err))
-			return
+		templateBytes, readErr := h.readUploadedTemplateBytes(c, uploadedTemplate.FilePath)
+		if readErr != nil {
+			log.Printf(
+				"[WARN] gagal membaca template sampel unggahan %d (%s): %v; menggunakan template default",
+				uploadedTemplate.ID,
+				uploadedTemplate.FilePath,
+				readErr,
+			)
+		} else {
+			fileBuffer, err = h.Service.ApplyDropdownOptionsToUploadedTemplate(
+				templateBytes,
+				req.TestServiceIDs,
+				req.DropdownOptions,
+			)
+			if err != nil {
+				utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
+				return
+			}
+			if strings.TrimSpace(uploadedTemplate.FileName) != "" {
+				fileName = uploadedTemplate.FileName
+			}
 		}
-		fileBuffer, err = h.Service.ApplyDropdownOptionsToUploadedTemplate(
-			templateBytes,
-			req.TestServiceIDs,
-			req.DropdownOptions,
-		)
-		if err != nil {
-			utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
-			return
-		}
-		if strings.TrimSpace(uploadedTemplate.FileName) != "" {
-			fileName = uploadedTemplate.FileName
-		}
-	} else {
+	}
+	if fileBuffer == nil {
 		fileBuffer, err = h.Service.GetSampleTemplateWithDropdownOptions(req.TestServiceIDs, req.DropdownOptions)
 		if err != nil {
 			utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
@@ -768,45 +784,111 @@ func (h *SubmissionHandler) DownloadSampleTemplateWithDropdownOptions(c *gin.Con
 }
 
 func (h *SubmissionHandler) readUploadedTemplateBytes(c *gin.Context, filePath string) ([]byte, error) {
-	resolvedLocation, err := ResolveDocumentLocation(c.Request.Context(), h.fileStorage, filePath)
+	readCtx, cancel := context.WithTimeout(c.Request.Context(), sampleTemplateDownloadTimeout)
+	defer cancel()
+
+	trimmedLocation := strings.TrimSpace(filePath)
+	if trimmedLocation == "" {
+		return nil, fmt.Errorf("uploaded template location is empty")
+	}
+
+	lowerLocation := strings.ToLower(trimmedLocation)
+	if strings.HasPrefix(lowerLocation, "http://") || strings.HasPrefix(lowerLocation, "https://") {
+		return downloadSampleTemplateBytes(readCtx, trimmedLocation)
+	}
+
+	// Utamakan pembacaan langsung dari backend storage (lokal, GCS, atau S3).
+	// Ini menghindari pembuatan presigned URL dan round-trip HTTP tambahan yang
+	// lambat atau bisa gagal di lingkungan produksi.
+	if reader, ok := h.fileStorage.(storage.SampleTemplateReader); ok {
+		content, err := reader.ReadSampleTemplateFile(readCtx, trimmedLocation)
+		if err != nil {
+			return nil, err
+		}
+		if len(content) == 0 {
+			return nil, fmt.Errorf("uploaded template is empty")
+		}
+		return content, nil
+	}
+
+	resolvedLocation, err := ResolveDocumentLocation(readCtx, h.fileStorage, trimmedLocation)
+	if err != nil {
+		return nil, err
+	}
+	resolvedLocation = strings.TrimSpace(resolvedLocation)
+	if resolvedLocation == "" {
+		return nil, fmt.Errorf("resolved template location is empty")
+	}
+
+	lowerResolved := strings.ToLower(resolvedLocation)
+	if strings.HasPrefix(lowerResolved, "http://") || strings.HasPrefix(lowerResolved, "https://") {
+		return downloadSampleTemplateBytes(readCtx, resolvedLocation)
+	}
+
+	if strings.HasPrefix(resolvedLocation, "/uploads/") {
+		localUploadDir := strings.TrimSpace(os.Getenv("LOCAL_UPLOAD_DIR"))
+		localStorage := storage.NewLocalDocumentStorage(localUploadDir)
+		return localStorage.ReadSampleTemplateFile(readCtx, resolvedLocation)
+	}
+
+	if !filepath.IsAbs(resolvedLocation) {
+		return nil, fmt.Errorf("unsupported uploaded template location")
+	}
+
+	file, err := os.Open(resolvedLocation)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("uploaded template is not a regular file")
+	}
+	if info.Size() > storage.MaxSampleTemplateFileSize {
+		return nil, fmt.Errorf("uploaded template exceeds maximum size")
+	}
+
+	content, err := io.ReadAll(io.LimitReader(file, storage.MaxSampleTemplateFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(content) > storage.MaxSampleTemplateFileSize {
+		return nil, fmt.Errorf("uploaded template exceeds maximum size")
+	}
+	return content, nil
+}
+
+func downloadSampleTemplateBytes(ctx context.Context, url string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	if strings.TrimSpace(resolvedLocation) == "" {
-		return nil, fmt.Errorf("resolved template location is empty")
+	resp, err := sampleTemplateHTTPClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, fmt.Errorf("failed to download uploaded template: http %d", resp.StatusCode)
 	}
 
-	lower := strings.ToLower(resolvedLocation)
-
-	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-		req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, resolvedLocation, nil)
-		if err != nil {
-			return nil, err
-		}
-
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer func() {
-			_ = resp.Body.Close()
-		}()
-
-		if resp.StatusCode < 200 || resp.StatusCode > 299 {
-			return nil, fmt.Errorf("failed to download uploaded template: http %d", resp.StatusCode)
-		}
-
-		return io.ReadAll(resp.Body)
+	content, err := io.ReadAll(io.LimitReader(resp.Body, storage.MaxSampleTemplateFileSize+1))
+	if err != nil {
+		return nil, err
 	}
-
-	if strings.HasPrefix(resolvedLocation, "/uploads/") {
-		relative := strings.TrimPrefix(resolvedLocation, "/") // Menjadi "uploads/..."
-		localPath := filepath.Join("/app", filepath.FromSlash(relative))
-		return os.ReadFile(localPath)
+	if len(content) > storage.MaxSampleTemplateFileSize {
+		return nil, fmt.Errorf("uploaded template exceeds maximum size")
 	}
-
-	return os.ReadFile(resolvedLocation)
+	if len(content) == 0 {
+		return nil, fmt.Errorf("uploaded template is empty")
+	}
+	return content, nil
 }
 
 func parseUintListQueryParam(c *gin.Context, key string) ([]uint, error) {

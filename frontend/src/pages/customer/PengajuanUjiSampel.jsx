@@ -71,46 +71,70 @@ const EMPTY_STEP3 = {
 };
 
 // Download a template whose test dropdown only contains the selected services.
+const TEMPLATE_DOWNLOAD_TIMEOUT_MS = 60_000;
+
 const downloadTemplate = async (testServiceIds) => {
-  const res = await apiFetch(
-    "/customer/submissions/samples/template",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        test_service_ids: testServiceIds,
-        dropdown_options: {
-          sample_models: SAMPLE_MODELS,
-          specimen_groups: SPECIMEN_GROUPS.map(({ name }) => name),
-          specimens_by_group: Object.fromEntries(
-            SPECIMEN_GROUPS.map(({ name }) => [
-              name,
-              getSpecimensByGroup(name).map(({ name: specimen }) => specimen),
-            ]),
-          ),
-          species_by_group: Object.fromEntries(
-            SPECIMEN_GROUPS.map(({ name }) => [
-              name,
-              getAnimalsByGroup(name).map(({ name: species }) => species),
-            ]),
-          ),
-          preservatives: PRESERVATIVES,
-          packagings: PACKAGES,
-          sexes: SEXES_LIST,
-          unit_ages: UNIT_AGES,
-          vaccinated: VACCINATED,
-          sample_locations: SAMPLE_LOCATIONS,
-        },
-      }),
-    },
-  );
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), TEMPLATE_DOWNLOAD_TIMEOUT_MS);
+  let res;
+  try {
+    res = await apiFetch(
+      "/customer/submissions/samples/template",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          test_service_ids: testServiceIds,
+          dropdown_options: {
+            sample_models: SAMPLE_MODELS,
+            specimen_groups: SPECIMEN_GROUPS.map(({ name }) => name),
+            specimens_by_group: Object.fromEntries(
+              SPECIMEN_GROUPS.map(({ name }) => [
+                name,
+                getSpecimensByGroup(name).map(({ name: specimen }) => specimen),
+              ]),
+            ),
+            species_by_group: Object.fromEntries(
+              SPECIMEN_GROUPS.map(({ name }) => [
+                name,
+                getAnimalsByGroup(name).map(({ name: species }) => species),
+              ]),
+            ),
+            preservatives: PRESERVATIVES,
+            packagings: PACKAGES,
+            sexes: SEXES_LIST,
+            unit_ages: UNIT_AGES,
+            vaccinated: VACCINATED,
+            sample_locations: SAMPLE_LOCATIONS,
+          },
+        }),
+      },
+    );
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      throw new Error("Waktu tunggu unduhan template Excel habis. Silakan coba lagi.", { cause: error });
+    }
+    throw new Error("Tidak dapat terhubung ke server untuk mengunduh template Excel.", { cause: error });
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
+    let body;
+    try {
+      body = await res.json();
+    } catch {
+      body = {};
+    }
+    if (res.status === 504 || res.status === 408) {
+      throw new Error("Server terlalu lama memproses template Excel. Silakan coba lagi.");
+    }
     throw new Error(body.error ?? body.message ?? "Gagal mengunduh template Excel.");
   }
 
   const contentType = res.headers.get("content-type") ?? "";
-  if (!contentType.includes("spreadsheetml")) {
+  if (!contentType.includes("spreadsheetml") && !contentType.includes("application/octet-stream")) {
     throw new Error("Server tidak mengembalikan file template Excel.");
   }
 
@@ -122,7 +146,9 @@ const downloadTemplate = async (testServiceIds) => {
   const a = document.createElement("a");
   a.href = url;
   a.download = "template_input_sample.xlsx";
+  document.body.appendChild(a);
   a.click();
+  a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
@@ -452,7 +478,7 @@ function Select({ value, onChange, options, placeholder, disabled }) {
   );
 }
 
-function SearchableSelect({ value, onChange, options, placeholder }) {
+function SearchableSelect({ value, onChange, options, placeholder, disabled = false }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const ref = useRef(null);
@@ -475,13 +501,15 @@ function SearchableSelect({ value, onChange, options, placeholder }) {
     <div className="relative" ref={ref}>
       <button
         type="button"
+        disabled={disabled}
         onClick={() => {
           setOpen((p) => !p);
           setSearch("");
         }}
         className="w-full flex items-center justify-between border border-gray-300
           rounded-xl px-3 py-2.5 text-sm bg-white outline-none text-left
-          focus:ring-2 focus:ring-[#233B6E]/25 focus:border-[#233B6E] transition"
+          focus:ring-2 focus:ring-[#233B6E]/25 focus:border-[#233B6E] transition
+          disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed"
       >
         <span className={value ? "text-gray-800" : "text-gray-400"}>
           {value || placeholder}
@@ -528,9 +556,9 @@ function SearchableSelect({ value, onChange, options, placeholder }) {
                 Tidak ditemukan
               </p>
             ) : (
-              filtered.map((o, i) => (
+              filtered.map((o) => (
                 <button
-                  key={i}
+                  key={o.id}
                   type="button"
                   onClick={() => {
                     onChange(o.name);
@@ -2240,7 +2268,12 @@ export default function PengajuanUjiSampel() {
                       <SearchableSelect
                         value={s.species}
                         onChange={(v) => setSample(i, "species", v)}
-                        options={getAnimalsByGroup(s.specimen_group)}
+                        options={
+                          s.specimen_group
+                            ? getAnimalsByGroup(s.specimen_group)
+                            : []
+                        }
+                        disabled={!s.specimen_group}
                         placeholder={
                           !s.specimen_group
                             ? "Pilih kelompok spesimen dulu"

@@ -37,6 +37,56 @@ type DocumentStorage interface {
 	DeleteSubmissionFiles(ctx context.Context, locations []string) (int, error)
 }
 
+// MaxSampleTemplateFileSize membatasi ukuran berkas template Excel yang dibaca
+// dari penyimpanan agar tidak memakan memori berlebihan.
+const MaxSampleTemplateFileSize = 20 * 1024 * 1024
+
+// SampleTemplateReader dibaca langsung dari backend penyimpanan (lokal, GCS,
+// atau S3) tanpa perlu membuat URL presigned lalu mengunduhnya lewat HTTP.
+type SampleTemplateReader interface {
+	ReadSampleTemplateFile(ctx context.Context, location string) ([]byte, error)
+}
+
+func isSampleTemplateObjectName(objectName string) bool {
+	if path.IsAbs(objectName) || path.Clean(objectName) != objectName {
+		return false
+	}
+	return strings.HasPrefix(objectName, "submission-sample-templates/") &&
+		len(objectName) > len("submission-sample-templates/")
+}
+
+func readSampleTemplateBytes(reader io.Reader) ([]byte, error) {
+	content, err := io.ReadAll(io.LimitReader(reader, MaxSampleTemplateFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(content) > MaxSampleTemplateFileSize {
+		return nil, fmt.Errorf("uploaded template exceeds maximum size")
+	}
+	return content, nil
+}
+
+func readSampleTemplateFile(filePath string) ([]byte, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("uploaded template is not a regular file")
+	}
+	if info.Size() > MaxSampleTemplateFileSize {
+		return nil, fmt.Errorf("uploaded template exceeds maximum size")
+	}
+
+	return readSampleTemplateBytes(file)
+}
+
 type LocalDocumentStorage struct {
 	baseDir string
 }
@@ -79,6 +129,88 @@ func (s *LocalDocumentStorage) SaveLHUFile(ctx context.Context, fileHeader *mult
 
 func (s *LocalDocumentStorage) SaveSampleTemplateFile(ctx context.Context, fileHeader *multipart.FileHeader) (string, error) {
 	return s.saveMultipartFile(ctx, "submission-sample-templates", fileHeader)
+}
+
+func (s *LocalDocumentStorage) ReadSampleTemplateFile(ctx context.Context, location string) ([]byte, error) {
+	_ = ctx
+	filePath, err := s.localSampleTemplateFilePath(location)
+	if err != nil {
+		return nil, err
+	}
+	return readSampleTemplateFile(filePath)
+}
+
+func (s *LocalDocumentStorage) localSampleTemplateFilePath(location string) (string, error) {
+	raw := strings.TrimSpace(location)
+	if raw == "" {
+		return "", fmt.Errorf("local sample template location is empty")
+	}
+
+	baseDir, err := filepath.Abs(s.baseDir)
+	if err != nil {
+		return "", err
+	}
+
+	slashLocation := filepath.ToSlash(raw)
+	var candidate string
+	switch {
+	case strings.HasPrefix(slashLocation, "/uploads/"):
+		candidate = filepath.Join(baseDir, filepath.FromSlash(strings.TrimPrefix(slashLocation, "/uploads/")))
+	case strings.HasPrefix(slashLocation, "uploads/"):
+		candidate = filepath.Join(baseDir, filepath.FromSlash(strings.TrimPrefix(slashLocation, "uploads/")))
+	case strings.HasPrefix(slashLocation, "internal/uploads/"):
+		candidate = filepath.Join(baseDir, filepath.FromSlash(strings.TrimPrefix(slashLocation, "internal/uploads/")))
+	case strings.HasPrefix(slashLocation, "submission-sample-templates/"):
+		candidate = filepath.Join(baseDir, filepath.FromSlash(slashLocation))
+	case filepath.IsAbs(raw):
+		candidate = filepath.Clean(raw)
+	default:
+		return "", fmt.Errorf("invalid local sample template location")
+	}
+
+	absCandidate, err := filepath.Abs(candidate)
+	if err != nil {
+		return "", err
+	}
+	relativeToBase, err := filepath.Rel(baseDir, absCandidate)
+	if err != nil {
+		return "", err
+	}
+	normalizedRelative := filepath.ToSlash(relativeToBase)
+	if normalizedRelative == ".." || strings.HasPrefix(normalizedRelative, "../") ||
+		!strings.HasPrefix(normalizedRelative, "submission-sample-templates/") ||
+		len(normalizedRelative) <= len("submission-sample-templates/") {
+		return "", fmt.Errorf("local sample template is outside the template directory")
+	}
+
+	info, err := os.Lstat(absCandidate)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("uploaded template is not a regular file")
+	}
+
+	resolvedBase, err := filepath.EvalSymlinks(baseDir)
+	if err != nil {
+		return "", err
+	}
+	resolvedFile, err := filepath.EvalSymlinks(absCandidate)
+	if err != nil {
+		return "", err
+	}
+	resolvedRelative, err := filepath.Rel(resolvedBase, resolvedFile)
+	if err != nil {
+		return "", err
+	}
+	resolvedRelativeSlash := filepath.ToSlash(resolvedRelative)
+	if resolvedRelativeSlash == ".." || strings.HasPrefix(resolvedRelativeSlash, "../") ||
+		!strings.HasPrefix(resolvedRelativeSlash, "submission-sample-templates/") ||
+		len(resolvedRelativeSlash) <= len("submission-sample-templates/") {
+		return "", fmt.Errorf("local sample template resolves outside the template directory")
+	}
+
+	return resolvedFile, nil
 }
 
 func (s *LocalDocumentStorage) ResolveDownloadLocation(ctx context.Context, location string) (string, error) {
@@ -421,6 +553,21 @@ func (s *GCSDocumentStorage) SaveLHUFile(ctx context.Context, fileHeader *multip
 
 func (s *GCSDocumentStorage) SaveSampleTemplateFile(ctx context.Context, fileHeader *multipart.FileHeader) (string, error) {
 	return s.saveMultipartFile(ctx, "submission-sample-templates", fileHeader)
+}
+
+func (s *GCSDocumentStorage) ReadSampleTemplateFile(ctx context.Context, location string) ([]byte, error) {
+	bucketName, objectName, ok := parseGCSLocation(location)
+	if !ok || bucketName != s.bucketName || !isSampleTemplateObjectName(objectName) {
+		return nil, fmt.Errorf("invalid GCS sample template location")
+	}
+
+	reader, err := s.client.Bucket(bucketName).Object(objectName).NewReader(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+
+	return readSampleTemplateBytes(reader)
 }
 
 func (s *GCSDocumentStorage) ResolveDownloadLocation(ctx context.Context, location string) (string, error) {

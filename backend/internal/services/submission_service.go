@@ -550,14 +550,15 @@ func formatSampleTemplateWorksheet(f *excelize.File, sheetName string, headerRow
 		return err
 	}
 
-	rows, err := f.GetRows(sheetName)
-	if err != nil {
-		return err
-	}
 	// Border tabel hanya diterapkan pada template yang kita buat sendiri, agar
 	// format kustom pada template unggahan pengguna tidak tertimpa.
 	if !formatExampleRow {
 		return nil
+	}
+
+	rows, err := f.GetRows(sheetName)
+	if err != nil {
+		return err
 	}
 	lastDataRow := sampleTemplateDataRowLimit
 	if len(rows) > lastDataRow {

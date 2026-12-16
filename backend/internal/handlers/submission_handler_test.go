@@ -8,12 +8,15 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"time"
 
 	"si-bvet/internal/dto"
 	"si-bvet/internal/handlers"
 	"si-bvet/internal/models"
 	"si-bvet/internal/services"
+	"si-bvet/internal/storage"
 
 	"github.com/gin-gonic/gin"
 	"github.com/onsi/ginkgo/v2"
@@ -884,6 +887,68 @@ var _ = ginkgo.Describe("SubmissionHandler", func() {
 			gomega.Expect(w.Header().Get("Content-Disposition")).To(gomega.ContainSubstring("customer-template.xlsx"))
 			gomega.Expect(mockService.applyTemplateCalled).To(gomega.BeTrue())
 			gomega.Expect(mockService.applyTemplateIDs).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("reads an uploaded local template directly from the configured upload directory", func() {
+			baseDir := ginkgo.GinkgoT().TempDir()
+			templateDir := filepath.Join(baseDir, "submission-sample-templates")
+			gomega.Expect(os.MkdirAll(templateDir, 0o700)).To(gomega.Succeed())
+
+			workbook := excelize.NewFile()
+			sheet := workbook.GetSheetName(0)
+			for idx, header := range []string{"Kode Sampel", "Model Sampel", "Jenis Uji"} {
+				column, err := excelize.ColumnNumberToName(idx + 1)
+				gomega.Expect(err).ToNot(gomega.HaveOccurred())
+				gomega.Expect(workbook.SetCellValue(sheet, column+"1", header)).To(gomega.Succeed())
+			}
+			templateBytes := new(bytes.Buffer)
+			gomega.Expect(workbook.Write(templateBytes)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(
+				filepath.Join(templateDir, "local-template.xlsx"),
+				templateBytes.Bytes(),
+				0o600,
+			)).To(gomega.Succeed())
+
+			localHandler := handlers.NewSubmissionHandler(mockService, storage.NewLocalDocumentStorage(baseDir))
+			mockService.uploadedTemplate = &models.SubmissionSampleTemplate{
+				FilePath: "/uploads/submission-sample-templates/local-template.xlsx",
+				FileName: "local-template.xlsx",
+			}
+			router.GET("/submissions/samples/template", localHandler.DownloadSampleTemplate)
+			req := httptest.NewRequest(http.MethodGet, "/submissions/samples/template", nil)
+			w = httptest.NewRecorder()
+
+			router.ServeHTTP(w, req)
+
+			gomega.Expect(w.Code).To(gomega.Equal(http.StatusOK))
+			gomega.Expect(w.Header().Get("Content-Disposition")).To(gomega.ContainSubstring("local-template.xlsx"))
+			gomega.Expect(mockService.applyTemplateCalled).To(gomega.BeTrue())
+		})
+
+		ginkgo.It("falls back to a generated template when the uploaded template file is unavailable", func() {
+			baseDir := ginkgo.GinkgoT().TempDir()
+			localHandler := handlers.NewSubmissionHandler(mockService, storage.NewLocalDocumentStorage(baseDir))
+			mockService.uploadedTemplate = &models.SubmissionSampleTemplate{
+				ID:       9,
+				FilePath: "/uploads/submission-sample-templates/missing.xlsx",
+				FileName: "missing.xlsx",
+			}
+			router.POST("/submissions/samples/template", localHandler.DownloadSampleTemplateWithDropdownOptions)
+			req := httptest.NewRequest(
+				http.MethodPost,
+				"/submissions/samples/template",
+				bytes.NewBufferString(`{"test_service_ids":[2,5],"dropdown_options":{"sample_models":["Mamalia"]}}`),
+			)
+			req.Header.Set("Content-Type", "application/json")
+			w = httptest.NewRecorder()
+
+			router.ServeHTTP(w, req)
+
+			gomega.Expect(w.Code).To(gomega.Equal(http.StatusOK))
+			gomega.Expect(w.Body.String()).To(gomega.Equal("template"))
+			gomega.Expect(mockService.applyDropdownCalled).To(gomega.BeFalse())
+			gomega.Expect(mockService.templateDropdownIDs).To(gomega.Equal([]uint{2, 5}))
+			gomega.Expect(mockService.templateDropdownOptions.SampleModels).To(gomega.Equal([]string{"Mamalia"}))
 		})
 
 		ginkgo.It("uploads sample template successfully", func() {
