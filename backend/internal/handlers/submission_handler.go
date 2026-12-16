@@ -27,7 +27,7 @@ import (
 
 const maxSubmissionDraftPayloadSize = 5 * 1024 * 1024
 const maxSampleTemplateOptionsPayloadSize = 2 * 1024 * 1024
-const sampleTemplateDownloadTimeout = 30 * time.Second
+const sampleTemplateDownloadTimeout = 8 * time.Second
 
 var sampleTemplateHTTPClient = &http.Client{Timeout: sampleTemplateDownloadTimeout}
 
