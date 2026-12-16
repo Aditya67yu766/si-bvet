@@ -9,27 +9,36 @@ import (
 	"gorm.io/gorm"
 )
 
-var ErrBimtekMagangDeleteReauthenticationFailed = errors.New("admin reauthentication failed")
+var ErrAdminReauthenticationFailed = errors.New("admin reauthentication failed")
+var ErrAdminReauthenticationUnavailable = errors.New("admin session is no longer authorized")
+var ErrBimtekMagangDeleteReauthenticationFailed = ErrAdminReauthenticationFailed
 
-func ReauthenticateBimtekMagangDeletion(userID uint, claimedRole, password string) error {
-	if password == "" || (claimedRole != "admin" && claimedRole != "superadmin") {
-		return ErrBimtekMagangDeleteReauthenticationFailed
+func ReauthenticateAdminAction(userID uint, claimedRole, password string) error {
+	if password == "" {
+		return ErrAdminReauthenticationFailed
+	}
+	if claimedRole != "admin" && claimedRole != "superadmin" {
+		return ErrAdminReauthenticationUnavailable
 	}
 
 	user, err := repositories.GetUserByID(userID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return ErrBimtekMagangDeleteReauthenticationFailed
+		return ErrAdminReauthenticationUnavailable
 	}
 	if err != nil {
 		return err
 	}
 	if user.Role != claimedRole || !user.IsActive {
-		return ErrBimtekMagangDeleteReauthenticationFailed
+		return ErrAdminReauthenticationUnavailable
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
-		return ErrBimtekMagangDeleteReauthenticationFailed
+		return ErrAdminReauthenticationFailed
 	}
 	return nil
+}
+
+func ReauthenticateBimtekMagangDeletion(userID uint, claimedRole, password string) error {
+	return ReauthenticateAdminAction(userID, claimedRole, password)
 }
 
 func DeleteBimtekMagangApplicationWithAudit(

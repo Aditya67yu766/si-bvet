@@ -115,6 +115,7 @@ func RegisterRoutes(r *gin.Engine, deps Dependencies) {
 
 				adminGroup.GET("/submissions", submissionHandler.GetAllSubmissions)
 				adminGroup.GET("/submissions/:id", submissionHandler.GetSubmissionByID)
+				adminGroup.DELETE("/submissions/:id", submissionHandler.DeleteVerifiedSubmission)
 				adminGroup.PATCH("/submissions/:id/approve", submissionHandler.ApproveSubmission)
 				adminGroup.PATCH("/submissions/:id/reject", submissionHandler.RejectSubmission)
 				adminGroup.POST("/submissions/export", submissionHandler.ExportSubmissionsExcel)
@@ -163,11 +164,15 @@ func RegisterRoutes(r *gin.Engine, deps Dependencies) {
 				customerGroup.PATCH("/notifications/read-all", notificationHandler.MarkAllNotificationsAsRead)
 
 				customerGroup.POST("/submissions", submissionHandler.CreateSubmission)
+				customerGroup.GET("/submissions/draft", submissionHandler.GetSubmissionDraft)
+				customerGroup.PUT("/submissions/draft", submissionHandler.SaveSubmissionDraft)
+				customerGroup.DELETE("/submissions/draft", submissionHandler.DeleteSubmissionDraft)
 				customerGroup.POST("/bimtek-magang", bimtekMagangHandler.Create)
 				customerGroup.GET("/bimtek-magang/my", bimtekMagangHandler.GetMyApplications)
 				customerGroup.POST("/bimtek-magang/:id/payment-proof", bimtekMagangHandler.UploadPaymentProof)
 				customerGroup.GET("/bimtek-magang/:id/reply-letter", bimtekMagangHandler.GetMyReplyLetter)
 				customerGroup.GET("/submissions/samples/template", submissionHandler.DownloadSampleTemplate)
+				customerGroup.POST("/submissions/samples/template", submissionHandler.DownloadSampleTemplateWithDropdownOptions)
 				customerGroup.POST("/submissions/:submission_id/samples/import", submissionHandler.ImportSampleTemplate)
 				customerGroup.GET("/submissions/my", submissionHandler.GetMySubmissions)
 				customerGroup.GET("/submissions/:id", submissionHandler.GetSubmissionByIDForCustomer)

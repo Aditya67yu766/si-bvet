@@ -16,6 +16,7 @@ import {
   PACKAGES,
   SEXES_LIST,
   LOCATION_TYPES,
+  SAMPLE_LOCATIONS,
   SPECIMEN_GROUPS,
   getSpecimensByGroup,
   getAnimalsByGroup,
@@ -37,52 +38,92 @@ const EMPTY_SAMPLE = {
   location_type: "",
   location_smpl: "",
   is_vaccinated: "Tidak Diketahui",
+  total_sample: "1",
   test_services: [],
 };
 
-// Download template
-const TEMPLATE_HEADERS = [
-  "Kode Sampel",
-  "Model Sampel",
-  "Specimen Group",
-  "Specimen",
-  "Hewan / Species",
-  "Pengawet",
-  "Kemasan",
-  "Jenis Kelamin",
-  "Umur",
-  "Unit Umur",
-  "Pemilik Hewan",
-  "Jenis Uji",
-  "Jenis Lokasi",
-  "Lokasi Sampel",
-  "Telah Divaksin",
-];
+const EMPTY_STEP1 = {
+  type_service: "",
+  purpose_of_test: "",
+  date_of_send: "",
+  date_of_receive: "",
+  courier_name: "",
+  courier_contact: "",
+  id_isikhnas: "",
+  diagnosis_required: false,
+  notes: "",
+};
 
-const downloadTemplate = async () => {
-  try {
-    const res = await apiFetch("/customer/submissions/samples/template");
-    if (res.ok) {
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "template_input_sample.xlsx";
-      a.click();
-      URL.revokeObjectURL(url);
-      return;
-    }
-  } catch (error) {
-    console.warn("Gagal mengunduh template Excel; menggunakan template CSV.", error);
+const EMPTY_STEP3 = {
+  fullname: "",
+  phone: "",
+  institution: "",
+  address: "",
+  province: "",
+  city: "",
+  subdistrict: "",
+  village: "",
+  zip_code: "",
+  pic_name: "",
+  pic_contact: "",
+  lhu_receiver: "",
+  lhu_contact: "",
+};
+
+// Download a template whose test dropdown only contains the selected services.
+const downloadTemplate = async (testServiceIds) => {
+  const res = await apiFetch(
+    "/customer/submissions/samples/template",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        test_service_ids: testServiceIds,
+        dropdown_options: {
+          sample_models: SAMPLE_MODELS,
+          specimen_groups: SPECIMEN_GROUPS.map(({ name }) => name),
+          specimens_by_group: Object.fromEntries(
+            SPECIMEN_GROUPS.map(({ name }) => [
+              name,
+              getSpecimensByGroup(name).map(({ name: specimen }) => specimen),
+            ]),
+          ),
+          species_by_group: Object.fromEntries(
+            SPECIMEN_GROUPS.map(({ name }) => [
+              name,
+              getAnimalsByGroup(name).map(({ name: species }) => species),
+            ]),
+          ),
+          preservatives: PRESERVATIVES,
+          packagings: PACKAGES,
+          sexes: SEXES_LIST,
+          unit_ages: UNIT_AGES,
+          vaccinated: VACCINATED,
+          sample_locations: SAMPLE_LOCATIONS,
+        },
+      }),
+    },
+  );
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error ?? body.message ?? "Gagal mengunduh template Excel.");
   }
-  const csv = TEMPLATE_HEADERS.join(",") + "\n";
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!contentType.includes("spreadsheetml")) {
+    throw new Error("Server tidak mengembalikan file template Excel.");
+  }
+
+  const blob = await res.blob();
+  if (blob.size === 0) {
+    throw new Error("File template Excel yang diterima kosong.");
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "template_input_sample.csv";
+  a.download = "template_input_sample.xlsx";
   a.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
 const TEMPLATE_FIELD_HEADERS = {
@@ -101,6 +142,7 @@ const TEMPLATE_FIELD_HEADERS = {
   location_type: ["jenislokasi", "locationtype"],
   location_smpl: ["lokasisampel", "lokasipengambilan", "locationsmpl"],
   is_vaccinated: ["telahdivaksin", "isvaccinated"],
+  total_sample: ["totalsampel", "totalsample"],
 };
 
 const normalizeTemplateHeader = (value) =>
@@ -118,7 +160,7 @@ const rowToSample = (row, cartItems = [], headers = []) => {
   const test_services = rawUji
     ? rawUji
         .split(/[,;]+/)
-        .map((name) => name.trim().toLowerCase())
+        .map((name) => name.trim().toLowerCase().replace(/^\d+\s*-\s*/, ""))
         .flatMap((keyword) =>
           cartItems.filter((c) =>
             c.test_name?.toLowerCase().includes(keyword),
@@ -139,9 +181,10 @@ const rowToSample = (row, cartItems = [], headers = []) => {
     age: valueFor("age", 8),
     unit_age: valueFor("unit_age", 9) || "bulan",
     owner: valueFor("owner", 10),
-    location_type: valueFor("location_type", 12),
-    location_smpl: valueFor("location_smpl", 13),
-    is_vaccinated: valueFor("is_vaccinated", 14) || "Tidak Diketahui",
+    location_type: valueFor("location_type", -1),
+    location_smpl: valueFor("location_smpl", 12),
+    is_vaccinated: valueFor("is_vaccinated", 13) || "Tidak Diketahui",
+    total_sample: valueFor("total_sample", 14) || "1",
     test_services,
     sampling:         "",
   };
@@ -712,24 +755,32 @@ function NavButtons({ step, onBack, onNext }) {
 export default function PengajuanUjiSampel() {
   const navigate = useNavigate();
   const [cartItems, setCartItems] = useState(() => getCart());
+  const [templateDownloading, setTemplateDownloading] = useState(false);
+  const [templateDownloadNotice, setTemplateDownloadNotice] = useState(null);
+  const selectedTestServiceIds = Array.from(
+    new Set(
+      cartItems
+        .map((service) => Number(service.id))
+        .filter((id) => Number.isSafeInteger(id) && id > 0),
+    ),
+  );
   const [step, setStep] = useState(1);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [docFiles, setDocFiles] = useState([]);
+  const [draftAttachmentNames, setDraftAttachmentNames] = useState([]);
+  const [availableDraft, setAvailableDraft] = useState(null);
+  const [draftLoading, setDraftLoading] = useState(true);
+  const [draftSaving, setDraftSaving] = useState(false);
+  const [draftDeleting, setDraftDeleting] = useState(false);
+  const [draftDeleteConfirm, setDraftDeleteConfirm] = useState(false);
+  const [draftNotice, setDraftNotice] = useState(null);
+  const [draftSavedAt, setDraftSavedAt] = useState("");
+  const [profileLoaded, setProfileLoaded] = useState(false);
 
   /* Step 1 */
-  const [step1, setStep1] = useState({
-    type_service: "",
-    purpose_of_test: "",
-    date_of_send: "",
-    date_of_receive: "",
-    courier_name: "",
-    courier_contact: "",
-    id_isikhnas: "",
-    diagnosis_required: false,
-    notes: "",
-  });
+  const [step1, setStep1] = useState({ ...EMPTY_STEP1 });
 
   /* Step 2 */
   const [samples, setSamples] = useState([{ ...EMPTY_SAMPLE }]);
@@ -742,23 +793,13 @@ export default function PengajuanUjiSampel() {
 
   /* Step 3 */
   const [profile, setProfile] = useState(null);
-  const [step3, setStep3] = useState({
-    fullname: "",
-    phone: "",
-    institution: "",
-    address: "",
-    province: "",
-    city: "",
-    subdistrict: "",
-    village: "",
-    zip_code: "",
-    pic_name: "",
-    pic_contact: "",
-    lhu_receiver: "",
-    lhu_contact: "",
-  });
+  const [step3, setStep3] = useState({ ...EMPTY_STEP3 });
+  const draftFilesToReselect = draftAttachmentNames.filter(
+    (name) => !docFiles.some((file) => file.name === name),
+  );
 
   useEffect(() => {
+    let active = true;
     apiFetch("/profile")
       .then((r) => r.json())
       .then((data) => {
@@ -773,8 +814,10 @@ export default function PengajuanUjiSampel() {
           c    = prof;
         }
 
+        if (!active) return;
         setProfile({ ...user });
-        setStep3({
+        setStep3((current) => ({
+          ...current,
           fullname:     user.fullname     ?? "",
           phone:        user.phone        ?? "",
           institution:  user.institution  ?? "",
@@ -788,9 +831,44 @@ export default function PengajuanUjiSampel() {
           pic_contact:  c.pic_contact     ?? "",
           lhu_receiver: c.lhu_receiver_name    ?? c.lhu_receiver ?? "",
           lhu_contact:  c.lhu_receiver_contact ?? c.lhu_contact  ?? "",
-        });
+        }));
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setProfileLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    apiFetch("/customer/submissions/draft")
+      .then(async (res) => {
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body.error ?? body.message ?? "Gagal memuat draft.");
+        }
+        return res.json();
+      })
+      .then((body) => {
+        if (active && body.data) setAvailableDraft(body.data);
+      })
+      .catch((draftError) => {
+        if (active) {
+          setDraftNotice({
+            type: "error",
+            message: draftError.message || "Draft tidak dapat dimuat.",
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setDraftLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const setS1 = (k) => (e) =>
@@ -819,6 +897,308 @@ export default function PengajuanUjiSampel() {
       setSamplePage((pg) => Math.min(pg, maxPage));
       return next;
     });
+
+  const handleDownloadTemplate = async () => {
+    setTemplateDownloadNotice(null);
+    if (selectedTestServiceIds.length === 0) {
+      setTemplateDownloadNotice({
+        type: "error",
+        message: "Pilih minimal satu jenis uji dari keranjang agar dropdown Excel dapat disesuaikan.",
+      });
+      return;
+    }
+
+    setTemplateDownloading(true);
+    try {
+      await downloadTemplate(selectedTestServiceIds);
+      setTemplateDownloadNotice({
+        type: "success",
+        message: `Template diunduh dengan ${selectedTestServiceIds.length} pilihan jenis uji dari keranjang.`,
+      });
+    } catch (downloadError) {
+      setTemplateDownloadNotice({
+        type: "error",
+        message: downloadError.message || "Gagal mengunduh template Excel.",
+      });
+    } finally {
+      setTemplateDownloading(false);
+    }
+  };
+
+  const handleSaveDraft = async () => {
+    setDraftSaving(true);
+    setDraftNotice(null);
+    try {
+      const attachmentNames = Array.from(
+        new Set([
+          ...draftAttachmentNames,
+          ...docFiles.map((file) => file.name),
+        ]),
+      );
+      const payload = {
+        version: 1,
+        step,
+        samplePage,
+        previewPage,
+        showPreview,
+        step1,
+        samples,
+        step3,
+        docFileNames: attachmentNames,
+      };
+      const res = await apiFetch("/customer/submissions/draft", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ payload }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(body.error ?? body.message ?? "Gagal menyimpan draft.");
+      }
+
+      const updatedAt = body.data?.updated_at ?? new Date().toISOString();
+      setDraftAttachmentNames(attachmentNames);
+      setAvailableDraft(null);
+      setDraftSavedAt(updatedAt);
+      setDraftNotice({
+        type: "success",
+        message: "Draft berhasil disimpan dan tersedia di akun Anda.",
+      });
+    } catch (draftError) {
+      setDraftNotice({
+        type: "error",
+        message: draftError.message || "Draft gagal disimpan. Silakan coba lagi.",
+      });
+    } finally {
+      setDraftSaving(false);
+    }
+  };
+
+  const handleResumeDraft = () => {
+    const payload = availableDraft?.payload;
+    if (
+      !payload ||
+      typeof payload !== "object" ||
+      Array.isArray(payload) ||
+      !payload.step1 ||
+      typeof payload.step1 !== "object" ||
+      Array.isArray(payload.step1) ||
+      !payload.step3 ||
+      typeof payload.step3 !== "object" ||
+      Array.isArray(payload.step3) ||
+      !Array.isArray(payload.samples)
+    ) {
+      setDraftNotice({
+        type: "error",
+        message: "Isi draft tidak valid dan tidak dapat dilanjutkan.",
+      });
+      return;
+    }
+
+    const restoredSamples = payload.samples
+      .filter((sample) => sample && typeof sample === "object" && !Array.isArray(sample))
+      .map((sample) => ({
+        ...EMPTY_SAMPLE,
+        ...sample,
+        test_services: Array.isArray(sample.test_services) ? sample.test_services : [],
+      }));
+    const restoredPageCount = Math.max(
+      1,
+      Math.ceil(restoredSamples.length / SAMPLES_PER_PAGE),
+    );
+    setStep1({ ...EMPTY_STEP1, ...payload.step1 });
+    setSamples(restoredSamples.length > 0 ? restoredSamples : [{ ...EMPTY_SAMPLE }]);
+    setStep3({ ...EMPTY_STEP3, ...payload.step3 });
+    setStep([1, 2, 3].includes(Number(payload.step)) ? Number(payload.step) : 1);
+    setSamplePage(
+      Math.min(restoredPageCount, Math.max(1, Number(payload.samplePage) || 1)),
+    );
+    setPreviewPage(
+      Math.min(restoredPageCount, Math.max(1, Number(payload.previewPage) || 1)),
+    );
+    setShowPreview(Boolean(payload.showPreview && Number(payload.step) === 3));
+    setDraftAttachmentNames(
+      Array.isArray(payload.docFileNames)
+        ? payload.docFileNames.filter((name) => typeof name === "string")
+        : [],
+    );
+    setAvailableDraft(null);
+    setDraftSavedAt(availableDraft.updated_at ?? "");
+    setDraftNotice({
+      type: "success",
+      message: "Draft dilanjutkan. Simpan kembali setelah mengubah data; file dokumen perlu dipilih ulang.",
+    });
+    setError("");
+  };
+
+  const handleDeleteDraft = async () => {
+    setDraftDeleting(true);
+    setDraftNotice(null);
+    try {
+      const res = await apiFetch("/customer/submissions/draft", {
+        method: "DELETE",
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(body.error ?? body.message ?? "Gagal menghapus draft.");
+      }
+      setAvailableDraft(null);
+      setDraftAttachmentNames([]);
+      setDraftSavedAt("");
+      setDraftDeleteConfirm(false);
+      setDraftNotice({ type: "success", message: "Draft berhasil dihapus." });
+    } catch (draftError) {
+      setDraftNotice({
+        type: "error",
+        message: draftError.message || "Draft gagal dihapus. Silakan coba lagi.",
+      });
+    } finally {
+      setDraftDeleting(false);
+    }
+  };
+
+  const draftSaveButton = (
+    <button
+      type="button"
+      onClick={handleSaveDraft}
+      disabled={draftSaving || draftLoading || Boolean(availableDraft)}
+      className="inline-flex items-center gap-2 rounded-xl border border-[#233B6E]/20
+        bg-white px-4 py-2 text-sm font-semibold text-[#233B6E] transition
+        hover:bg-[#F3F5FA] disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      {draftSaving ? (
+        <>
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#233B6E]/25 border-t-[#233B6E]" />
+          Menyimpan...
+        </>
+      ) : (
+        <>
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="h-4 w-4"
+          >
+            <path d="M5 4h12l3 3v13H4V4h1Z" />
+            <path d="M8 4v6h8V4M8 20v-6h8v6" />
+          </svg>
+          Simpan Draft
+        </>
+      )}
+    </button>
+  );
+
+  const draftPanel = (
+    <div className="space-y-3">
+      {draftNotice && (
+        <div
+          role={draftNotice.type === "error" ? "alert" : "status"}
+          aria-live="polite"
+          className={`flex items-start gap-3 rounded-xl border px-4 py-3 text-sm ${
+            draftNotice.type === "error"
+              ? "border-red-200 bg-red-50 text-red-700"
+              : "border-emerald-200 bg-emerald-50 text-emerald-800"
+          }`}
+        >
+          <span className="mt-0.5 font-bold" aria-hidden="true">
+            {draftNotice.type === "error" ? "!" : "✓"}
+          </span>
+          <p className="flex-1">{draftNotice.message}</p>
+          <button
+            type="button"
+            onClick={() => setDraftNotice(null)}
+            aria-label="Tutup notifikasi draft"
+            className="font-bold opacity-60 hover:opacity-100"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {availableDraft && (
+        <div className="rounded-2xl border border-[#D8E2F3] bg-gradient-to-r from-[#F5F8FE] to-white p-4 shadow-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <span className="rounded-xl bg-[#E8EEF9] p-2 text-[#233B6E]">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="h-5 w-5"
+                >
+                  <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+                </svg>
+              </span>
+              <div>
+                <p className="font-bold text-[#233B6E]">Draft pengajuan tersedia</p>
+                <p className="mt-0.5 text-xs text-gray-500">
+                  {availableDraft.updated_at
+                    ? `Terakhir disimpan ${new Date(availableDraft.updated_at).toLocaleString("id-ID")}.`
+                    : "Lanjutkan pengisian dari data yang tersimpan."}
+                  {Array.isArray(availableDraft.payload?.docFileNames) &&
+                    availableDraft.payload.docFileNames.length > 0 &&
+                    " Dokumen pendukung perlu dipilih ulang."}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2 sm:justify-end">
+              <button
+                type="button"
+                onClick={handleResumeDraft}
+                disabled={!profileLoaded}
+                className="rounded-xl bg-[#233B6E] px-4 py-2 text-sm font-semibold text-white
+                  transition hover:bg-[#1A2D56] disabled:cursor-wait disabled:opacity-60"
+              >
+                {profileLoaded ? "Lanjutkan Draft" : "Memuat profil..."}
+              </button>
+              {!draftDeleteConfirm ? (
+                <button
+                  type="button"
+                  onClick={() => setDraftDeleteConfirm(true)}
+                  className="rounded-xl border border-gray-200 px-4 py-2 text-sm font-semibold
+                    text-gray-600 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                >
+                  Hapus Draft
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setDraftDeleteConfirm(false)}
+                    disabled={draftDeleting}
+                    className="rounded-xl border border-gray-200 px-3 py-2 text-sm font-semibold text-gray-600"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteDraft}
+                    disabled={draftDeleting}
+                    className="rounded-xl bg-red-600 px-3 py-2 text-sm font-semibold text-white
+                      hover:bg-red-700 disabled:opacity-60"
+                  >
+                    {draftDeleting ? "Menghapus..." : "Ya, hapus"}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {draftSavedAt && !availableDraft && (
+        <p className="text-right text-xs text-gray-400">
+          Draft tersimpan {new Date(draftSavedAt).toLocaleString("id-ID")}
+        </p>
+      )}
+    </div>
+  );
 
   const validate = () => {
     if (step === 1) {
@@ -990,9 +1370,13 @@ export default function PengajuanUjiSampel() {
   if (showPreview)
     return (
       <div className="max-w-4xl mx-auto space-y-5">
-        <h1 className="text-xl font-bold text-[#233B6E]">
-          Pengajuan Uji Sampel
-        </h1>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-xl font-bold text-[#233B6E]">
+            Pengajuan Uji Sampel
+          </h1>
+          {draftSaveButton}
+        </div>
+        {draftPanel}
         <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
           <div className="h-1 bg-[#233B6E]" />
           <div className="p-6 space-y-5">
@@ -1383,7 +1767,11 @@ export default function PengajuanUjiSampel() {
   /* ── Step Formulir ── */
   return (
     <div className="max-w-4xl mx-auto space-y-4">
-      <h1 className="text-xl font-bold text-[#233B6E]">Pengajuan Uji Sampel</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-bold text-[#233B6E]">Pengajuan Uji Sampel</h1>
+        {draftSaveButton}
+      </div>
+      {draftPanel}
 
       <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5">
         <StepBar step={step} />
@@ -1495,6 +1883,12 @@ export default function PengajuanUjiSampel() {
                 hint="PDF/JPG/PNG, maks 5MB per file"
               >
                 <div className="space-y-2">
+                  {draftFilesToReselect.length > 0 && (
+                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                      Draft menyimpan nama file, bukan isi dokumen. Pilih ulang:{" "}
+                      {draftFilesToReselect.join(", ")}
+                    </p>
+                  )}
                   <label
                     className="flex items-center gap-2 border border-dashed border-gray-300
                     rounded-xl px-4 py-3 cursor-pointer hover:border-[#233B6E] text-gray-400 text-sm transition"
@@ -1613,12 +2007,15 @@ export default function PengajuanUjiSampel() {
                   </span>
                 </label>
                 {showImport && (
-                  <div className="flex gap-2">
+                  <div className="flex flex-col gap-2">
+                    <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={downloadTemplate}
+                      onClick={handleDownloadTemplate}
+                      disabled={templateDownloading || selectedTestServiceIds.length === 0}
                       className="flex items-center gap-1.5 bg-[#EEF0F8] hover:bg-[#dde0ee]
-                        text-[#233B6E] text-xs font-bold px-4 py-2 rounded-xl transition border border-[#233B6E]/20"
+                        text-[#233B6E] text-xs font-bold px-4 py-2 rounded-xl transition border
+                        border-[#233B6E]/20 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <svg
                         viewBox="0 0 24 24"
@@ -1633,7 +2030,7 @@ export default function PengajuanUjiSampel() {
                         <polyline points="7 10 12 15 17 10" />
                         <line x1="12" y1="15" x2="12" y2="3" />
                       </svg>
-                      Unduh
+                      {templateDownloading ? "Mengunduh..." : "Unduh"}
                     </button>
                     <button
                       type="button"
@@ -1692,6 +2089,32 @@ export default function PengajuanUjiSampel() {
                         e.target.value = "";
                       }}
                     />
+                    </div>
+                    <p
+                      role={selectedTestServiceIds.length === 0 ? "alert" : "status"}
+                      className={`text-xs ${
+                        selectedTestServiceIds.length === 0
+                          ? "text-amber-700"
+                          : "text-gray-500"
+                      }`}
+                    >
+                      {selectedTestServiceIds.length === 0
+                        ? "Tambahkan jenis uji ke keranjang untuk mengaktifkan dropdown Excel."
+                        : `Dropdown Jenis Uji akan memuat ${selectedTestServiceIds.length} pilihan dari keranjang.`}
+                    </p>
+                    {templateDownloadNotice && (
+                      <p
+                        role={templateDownloadNotice.type === "error" ? "alert" : "status"}
+                        aria-live="polite"
+                        className={`text-xs font-medium ${
+                          templateDownloadNotice.type === "error"
+                            ? "text-red-600"
+                            : "text-green-700"
+                        }`}
+                      >
+                        {templateDownloadNotice.message}
+                      </p>
+                    )}
                   </div>
                 )}
               </div>

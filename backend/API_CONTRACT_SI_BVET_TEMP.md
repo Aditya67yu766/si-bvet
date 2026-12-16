@@ -42,6 +42,19 @@ Tujuan: acuan sementara komunikasi frontend-backend.
 - `GET` download file: `/customer/submissions/:submission_id/lhu/download`
 - Endpoint import sample template customer: `POST /api/customer/submissions/:submission_id/samples/import`.
 - Endpoint create submission bulk upload customer: `POST /api/customer/submissions` dengan field form biasa + file template `file`.
+- Template Excel yang diunduh customer menghapus kolom tanggal produksi dan tanggal kedaluwarsa yang sudah tidak digunakan, termasuk dari template lama yang diunggah admin.
+- `GET /api/customer/submissions/samples/template?test_service_ids=1,2` menghasilkan template berformat rapi dan membatasi dropdown `Jenis Uji` pada layanan pengujian yang dipilih customer. Dropdown tersedia pada template default maupun template lama yang diunggah admin.
+- Draft pengajuan sampel customer disimpan per akun melalui `GET /api/customer/submissions/draft`, `PUT /api/customer/submissions/draft` dengan JSON `{"payload":{...}}`, dan dihapus melalui `DELETE /api/customer/submissions/draft`. Draft otomatis dihapus setelah submission berhasil dibuat. Isi dokumen pendukung tidak disimpan; customer perlu memilih ulang file setelah melanjutkan draft.
+
+### Penghapusan pengajuan sampel terverifikasi
+
+- `DELETE /api/admin/submissions/:id` hanya dapat dipakai oleh admin/superadmin yang login.
+- Request JSON wajib berisi `{"current_password":"<password akun yang login>","reason":"<alasan maksimal 500 karakter>"}`. Password diperiksa ulang terhadap akun aktif dan tidak disimpan di log.
+- Password yang salah mengembalikan `403 Forbidden` agar sesi tetap aktif dan UI dapat menampilkan pesan; sesi/akun admin yang sudah tidak valid mengembalikan `401 Unauthorized`.
+- Hanya pengajuan berstatus terverifikasi yang dapat dihapus. Status menunggu verifikasi, ditolak, dan status yang tidak dikenal ditolak oleh backend.
+- Penghapusan mencakup sampel, jenis uji, LHU, lampiran, dan tagihan yang belum lunas beserta berkas terkait. Jika status tagihan `paid`, backend menolak penghapusan dengan `409 Conflict` agar jejak finansial tetap ada.
+- Penghapusan dan audit log (aktor, tiket, pelanggan, status, nominal tagihan, serta alasan) disimpan dalam satu transaksi. Hosting harus menggunakan HTTPS untuk melindungi password autentikasi ulang saat transit.
+- Jika penghapusan record berhasil tetapi sebagian berkas storage gagal dibersihkan, API mengembalikan sukses dengan peringatan agar administrator menindaklanjuti cleanup.
 
 ## Pengajuan BIMTEK / Magang
 
@@ -69,6 +82,7 @@ Di UI, penerbitan kode dan verifikasi bukti tersedia di halaman Pembayaran Magan
 - `DELETE /api/admin/bimtek-magang/:id` hanya dapat dipakai oleh admin/superadmin yang login.
 - Request JSON wajib berisi `{"current_password":"<password akun yang login>","reason":"<alasan maksimal 500 karakter>"}`. Password diperiksa ulang terhadap hash akun; tidak ada password bersama yang ditanam pada source code atau konfigurasi hosting.
 - Penghapusan permanen mencakup catatan tagihan/e-billing serta berkas pengajuan, surat balasan, dan bukti pembayaran. Aksi mencatat aktor, alasan, status dan nominal tagihan ke `ActivityLogs`.
+- Password yang salah mengembalikan `403 Forbidden` agar sesi tetap aktif; sesi/akun admin yang sudah tidak valid mengembalikan `401 Unauthorized`.
 - Hosting harus melayani endpoint protected melalui HTTPS agar password yang dikirim untuk autentikasi ulang terlindungi saat transit.
 - Penghapusan tidak membatalkan transaksi pada kanal pembayaran resmi dan tidak berarti pengembalian dana. Jika berkas masih dipakai record lain, permintaan ditolak.
 - Jika penghapusan record berhasil tetapi sebagian berkas storage gagal dibersihkan, API mengembalikan sukses dengan peringatan agar administrator menindaklanjuti cleanup.

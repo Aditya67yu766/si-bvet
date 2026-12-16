@@ -175,6 +175,33 @@ func (s *S3DocumentStorage) DeleteBimtekMagangFiles(ctx context.Context, locatio
 	return failed, firstErr
 }
 
+func (s *S3DocumentStorage) DeleteSubmissionFiles(ctx context.Context, locations []string) (int, error) {
+	objectKeys := make([]string, 0, len(locations))
+	for _, location := range locations {
+		bucketName, objectKey, ok := parseS3Location(location)
+		if !ok || bucketName != s.bucketName || !isSubmissionObjectName(objectKey) {
+			return len(locations), fmt.Errorf("invalid or unsupported S3 submission file location")
+		}
+		objectKeys = append(objectKeys, objectKey)
+	}
+
+	failed := 0
+	var firstErr error
+	for _, objectKey := range objectKeys {
+		_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+			Bucket: aws.String(s.bucketName),
+			Key:    aws.String(objectKey),
+		})
+		if err != nil {
+			failed++
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return failed, firstErr
+}
+
 func (s *S3DocumentStorage) saveMultipartFile(ctx context.Context, objectPrefix string, fileHeader *multipart.FileHeader) (string, error) {
 	if fileHeader == nil {
 		return "", fmt.Errorf("file is required")

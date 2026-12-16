@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func InTransaction(fn func(tx *gorm.DB) error) error {
@@ -52,6 +53,36 @@ func GetSubmissionByIDTx(tx *gorm.DB, id uint) (models.Submission, error) {
 
 func SaveSubmissionTx(tx *gorm.DB, submission *models.Submission) error {
 	return tx.Save(submission).Error
+}
+
+func GetSubmissionDraftByUser(userID uint) (models.SubmissionDraft, error) {
+	var draft models.SubmissionDraft
+	err := db.DB.Where("user_id = ?", userID).First(&draft).Error
+	return draft, err
+}
+
+func SaveSubmissionDraft(userID uint, payload string) (models.SubmissionDraft, error) {
+	draft := models.SubmissionDraft{
+		UserID:  userID,
+		Payload: payload,
+	}
+	err := db.DB.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "user_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"payload", "updated_at"}),
+	}).Create(&draft).Error
+	if err != nil {
+		return models.SubmissionDraft{}, err
+	}
+
+	return GetSubmissionDraftByUser(userID)
+}
+
+func DeleteSubmissionDraft(userID uint) error {
+	return db.DB.Where("user_id = ?", userID).Delete(&models.SubmissionDraft{}).Error
+}
+
+func DeleteSubmissionDraftTx(tx *gorm.DB, userID uint) error {
+	return tx.Where("user_id = ?", userID).Delete(&models.SubmissionDraft{}).Error
 }
 
 func CreateSampleTx(tx *gorm.DB, sample *models.Sample) error {
@@ -106,7 +137,7 @@ func GetSubmissionsByUserPaginated(userID uint, page, perPage int) ([]models.Sub
 		Order("id desc").Limit(perPage).
 		Offset(offset).
 		Find(&submissions).Error; err != nil {
-		
+
 		return nil, 0, err
 	}
 
@@ -180,7 +211,7 @@ func GetSubmissionByIDWithRelations(id uint) (models.Submission, error) {
 
 func GetSubmissionByIDForUser(id uint, userID uint) (models.Submission, error) {
 	var submission models.Submission
-	
+
 	err := db.DB.
 		Where("id = ? AND user_id = ?", id, userID).
 		Preload("User").

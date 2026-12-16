@@ -7,6 +7,7 @@ import (
 	"si-bvet/internal/dto"
 	"si-bvet/internal/models"
 	. "si-bvet/internal/services"
+	"strings"
 	"time"
 
 	"github.com/glebarez/sqlite"
@@ -31,12 +32,17 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 		db.DB = gdb
 
 		// Auto migrate minimal models used
-		err = db.DB.AutoMigrate(&models.User{}, &models.Customer{}, &models.Admin{}, &models.Notification{}, &models.Submission{}, &models.SubmissionSampleTemplate{}, &models.Sample{}, &models.TestService{}, &models.TestRequest{}, &models.Billing{}, &models.LhuDocument{})
+		err = db.DB.AutoMigrate(&models.User{}, &models.Customer{}, &models.Admin{}, &models.Notification{}, &models.Submission{}, &models.SubmissionDraft{}, &models.SubmissionSampleTemplate{}, &models.Sample{}, &models.TestService{}, &models.TestRequest{}, &models.Billing{}, &models.LhuDocument{})
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 	})
 
 	ginkgo.Describe("CreateSubmissionWithSamplesAndTests", func() {
 		ginkgo.It("creates submission, samples and test requests successfully", func() {
+			gomega.Expect(db.DB.Create(&models.SubmissionDraft{
+				UserID:  10,
+				Payload: `{"step":2}`,
+			}).Error).ToNot(gomega.HaveOccurred())
+
 			// Arrange: insert a TestService used by test requests
 			svc := models.TestService{ID: 1, TestName: "Test A", Price: 150000}
 			gomega.Expect(db.DB.Create(&svc).Error).ToNot(gomega.HaveOccurred())
@@ -83,6 +89,39 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 			gomega.Expect(db.DB.Find(&tests).Error).ToNot(gomega.HaveOccurred())
 			gomega.Expect(len(tests)).To(gomega.BeNumerically(">=", 1))
 			gomega.Expect(tests[0].PriceAtMoment).To(gomega.Equal(svc.Price))
+
+			var draftCount int64
+			gomega.Expect(db.DB.Model(&models.SubmissionDraft{}).Where("user_id = ?", 10).Count(&draftCount).Error).ToNot(gomega.HaveOccurred())
+			gomega.Expect(draftCount).To(gomega.Equal(int64(0)))
+		})
+
+		ginkgo.It("stores samples_count as the sum of total_sample quantities", func() {
+			svc := models.TestService{ID: 21, TestName: "Qty Test", Price: 50000}
+			gomega.Expect(db.DB.Create(&svc).Error).ToNot(gomega.HaveOccurred())
+
+			req := dto.SubmissionRequest{
+				TypeService:   "regular",
+				PurposeOfTest: "diagnosis",
+				Samples: []dto.SampleInput{
+					{SampleCodeCust: "Q-1", SampleModel: "Model", TotalSample: 1, Tests: []dto.TestInput{{TestServiceID: 21}}},
+					{SampleCodeCust: "Q-2", SampleModel: "Model", TotalSample: 2, Tests: []dto.TestInput{{TestServiceID: 21}}},
+					{SampleCodeCust: "Q-3", SampleModel: "Model", TotalSample: 0, Tests: []dto.TestInput{{TestServiceID: 21}}},
+				},
+			}
+
+			id, err := CreateSubmissionWithSamplesAndTests(31, req)
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+			var sub models.Submission
+			gomega.Expect(db.DB.First(&sub, id).Error).ToNot(gomega.HaveOccurred())
+			gomega.Expect(sub.SamplesCount).To(gomega.Equal(4))
+
+			var samples []models.Sample
+			gomega.Expect(db.DB.Where("submission_id = ?", id).Order("id").Find(&samples).Error).ToNot(gomega.HaveOccurred())
+			gomega.Expect(samples).To(gomega.HaveLen(3))
+			gomega.Expect(samples[0].TotalSample).To(gomega.Equal(int64(1)))
+			gomega.Expect(samples[1].TotalSample).To(gomega.Equal(int64(2)))
+			gomega.Expect(samples[2].TotalSample).To(gomega.Equal(int64(1)))
 		})
 
 		ginkgo.It("rolls back transaction when test service not found", func() {
@@ -189,7 +228,7 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 			gomega.Expect(updated.PurposeOfTest).To(gomega.Equal("new-purpose"))
 			gomega.Expect(updated.SampleTaker).To(gomega.Equal("new-taker"))
 			gomega.Expect(updated.Notes).To(gomega.Equal("new-notes"))
-			gomega.Expect(updated.SamplesCount).To(gomega.Equal(1))
+			gomega.Expect(updated.SamplesCount).To(gomega.Equal(2))
 
 			var samples []models.Sample
 			gomega.Expect(db.DB.Where("submission_id = ?", sub.ID).Find(&samples).Error).ToNot(gomega.HaveOccurred())
@@ -430,6 +469,288 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 			for _, header := range rows[0] {
 				gomega.Expect(header).ToNot(gomega.BeElementOf("Tanggal Produksi", "Tanggal Kadaluarsa", "No. Surat Pelanggan", "No. Agenda"))
 			}
+		})
+
+		ginkgo.It("formats the template and creates a usable dropdown for selected test services", func() {
+			services := []models.TestService{
+				{ID: 9, TestName: "ELISA", UnitLab: "Virologi"},
+				{ID: 5, TestName: "PCR", UnitLab: "Virologi"},
+			}
+			buf, err := GenerateSampleTemplateExcelWithTestServices(services)
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+			workbook, err := excelize.OpenReader(bytes.NewReader(buf.Bytes()))
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			rows, err := workbook.GetRows("SampleTemplate")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(rows[0]).To(gomega.HaveLen(15))
+			gomega.Expect(rows[1]).To(gomega.HaveLen(15))
+			gomega.Expect(rows[1][5]).To(gomega.Equal("None"))
+			gomega.Expect(rows[1][6]).To(gomega.Equal("Tabung"))
+			gomega.Expect(rows[1][11]).To(gomega.Equal("9 - ELISA"))
+			gomega.Expect(rows[1][12]).To(gomega.Equal("Kandang 1"))
+			gomega.Expect(rows[1][13]).To(gomega.Equal("Ya"))
+
+			validations, err := workbook.GetDataValidations("SampleTemplate")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(validations).To(gomega.HaveLen(1))
+			gomega.Expect(validations[0].Sqref).To(gomega.Equal("L2:L5000"))
+			gomega.Expect(validations[0].Formula1).To(gomega.Equal("SIBVETSelectedTestServices"))
+
+			foundNamedRange := false
+			for _, definedName := range workbook.GetDefinedName() {
+				if definedName.Name == "SIBVETSelectedTestServices" &&
+					strings.Contains(definedName.RefersTo, "TestServiceCatalog") &&
+					strings.Contains(definedName.RefersTo, "$C$2:$C$3") {
+					foundNamedRange = true
+				}
+			}
+			gomega.Expect(foundNamedRange).To(gomega.BeTrue())
+
+			headerStyle, err := workbook.GetCellStyle("SampleTemplate", "A1")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(headerStyle).To(gomega.BeNumerically(">", 0))
+			headerTheme, err := workbook.GetStyle(headerStyle)
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(headerTheme.Font.Bold).To(gomega.BeTrue())
+			gomega.Expect(headerTheme.Font.Color).To(gomega.Equal("000000"))
+			gomega.Expect(headerTheme.Fill.Color).To(gomega.Equal([]string{"BEC7DC"}))
+			gomega.Expect(headerTheme.Border).To(gomega.HaveLen(4))
+
+			bodyStyleIdx, err := workbook.GetCellStyle("SampleTemplate", "A2")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			bodyTheme, err := workbook.GetStyle(bodyStyleIdx)
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(bodyTheme.Border).To(gomega.HaveLen(4))
+			gomega.Expect(bodyTheme.Font.Color).To(gomega.Equal("000000"))
+			// Baris kosong di bawah baris contoh tetap bergaris seperti tabel.
+			emptyRowStyleIdx, err := workbook.GetCellStyle("SampleTemplate", "A50")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			emptyRowTheme, err := workbook.GetStyle(emptyRowStyleIdx)
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(emptyRowTheme.Border).To(gomega.HaveLen(4))
+
+			testTypeWidth, err := workbook.GetColWidth("SampleTemplate", "L")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(testTypeWidth).To(gomega.Equal(float64(20)))
+		})
+
+		ginkgo.It("adds system dropdowns and keeps specimen options dependent on specimen group", func() {
+			options := dto.SampleTemplateDropdownOptions{
+				SampleModels:   []string{"Mamalia", "Unggas"},
+				SpecimenGroups: []string{"Hewan/Manusia", "Produk asal hewan"},
+				SpecimensByGroup: map[string][]string{
+					"Hewan/Manusia":     {"Darah", "Serum"},
+					"Produk asal hewan": {"Daging", "Susu"},
+				},
+				SpeciesByGroup: map[string][]string{
+					"Hewan/Manusia":     {"Sapi", "Ayam"},
+					"Produk asal hewan": {"Sapi"},
+				},
+				Preservatives: []string{"Beku", "Segar"},
+				Packagings:    []string{"Tube", "Botol Steril"},
+				Sexes:         []string{"jantan", "betina"},
+				UnitAges:      []string{"hari", "minggu", "bulan", "tahun"},
+				Vaccinated:    []string{"Ya", "Tidak"},
+				LocationTypes: []string{"Peternakan", "Pasar"},
+				SampleLocations: []string{
+					"Lampung", "Lampung Selatan", "Jatiagung", "Jatimulyo",
+				},
+			}
+			buf, err := GenerateSampleTemplateExcelWithDropdownOptions(nil, options)
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+			workbookWithLegacyDropdowns, err := excelize.OpenReader(bytes.NewReader(buf.Bytes()))
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			for _, column := range []string{"A", "I", "K", "M", "O"} {
+				legacyValidation := excelize.NewDataValidation(true)
+				legacyValidation.Sqref = column + "2:" + column + "5000"
+				gomega.Expect(legacyValidation.SetDropList([]string{"invalid legacy option"})).To(gomega.Succeed())
+				gomega.Expect(workbookWithLegacyDropdowns.AddDataValidation("SampleTemplate", legacyValidation)).To(gomega.Succeed())
+			}
+			workbookWithLegacyBytes := new(bytes.Buffer)
+			gomega.Expect(workbookWithLegacyDropdowns.Write(workbookWithLegacyBytes)).To(gomega.Succeed())
+			buf, err = InjectSampleTemplateSystemDropdowns(workbookWithLegacyBytes.Bytes(), options)
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+			workbook, err := excelize.OpenReader(bytes.NewReader(buf.Bytes()))
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			rows, err := workbook.GetRows("SampleTemplate")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(rows[0]).To(gomega.Equal([]string{
+				"Kode Sampel",
+				"Model Sampel",
+				"Specimen Group",
+				"Specimen",
+				"Hewan / Species",
+				"Pengawet",
+				"Kemasan",
+				"Jenis Kelamin",
+				"Umur",
+				"Unit Umur",
+				"Pemilik Hewan",
+				"Jenis Uji",
+				"Lokasi Sampel",
+				"Telah Divaksin",
+				"Total Sampel",
+			}))
+			gomega.Expect(rows[1][2]).To(gomega.Equal("Hewan/Manusia"))
+			gomega.Expect(rows[1][3]).To(gomega.Equal("Darah"))
+			gomega.Expect(rows[1][4]).To(gomega.Equal("Sapi"))
+			validations, err := workbook.GetDataValidations("SampleTemplate")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			validationByRange := make(map[string]string, len(validations))
+			validationTypeByRange := make(map[string]string, len(validations))
+			for _, validation := range validations {
+				validationByRange[validation.Sqref] = validation.Formula1
+				validationTypeByRange[validation.Sqref] = validation.Type
+			}
+			gomega.Expect(validationByRange["B2:B5000"]).To(gomega.Equal("SIBVETSampleModels"))
+			gomega.Expect(validationByRange["D2:D5000"]).To(gomega.Equal(`=INDIRECT(CONCATENATE("SIBVETSpecimens",MATCH($C2,SIBVETSpecimenGroups,0)))`))
+			gomega.Expect(validationByRange["E2:E5000"]).To(gomega.Equal(`=INDIRECT(CONCATENATE("SIBVETAnimals",MATCH($C2,SIBVETSpecimenGroups,0)))`))
+			gomega.Expect(validationTypeByRange["D2:D5000"]).To(gomega.Equal("list"))
+			gomega.Expect(validationTypeByRange["E2:E5000"]).To(gomega.Equal("list"))
+			gomega.Expect(validationTypeByRange["B2:B5000"]).To(gomega.Equal("list"))
+			gomega.Expect(validationTypeByRange["C2:C5000"]).To(gomega.Equal("list"))
+			gomega.Expect(validationTypeByRange["F2:F5000"]).To(gomega.Equal("list"))
+			gomega.Expect(validationTypeByRange["G2:G5000"]).To(gomega.Equal("list"))
+			gomega.Expect(validationTypeByRange["H2:H5000"]).To(gomega.Equal("list"))
+			gomega.Expect(validationTypeByRange["J2:J5000"]).To(gomega.Equal("list"))
+			gomega.Expect(validationTypeByRange["N2:N5000"]).To(gomega.Equal("list"))
+			gomega.Expect(validations).To(gomega.HaveLen(9))
+			for _, rangeWithoutDropdown := range []string{"A2:A5000", "I2:I5000", "K2:K5000", "M2:M5000", "O2:O5000"} {
+				gomega.Expect(validationTypeByRange).ToNot(gomega.HaveKey(rangeWithoutDropdown))
+			}
+			gomega.Expect(workbook.GetCellValue("SampleDropdownCatalog", "B2")).To(gomega.Equal("Hewan/Manusia"))
+			gomega.Expect(workbook.GetCellValue("SampleDropdownCatalog", "F2")).To(gomega.Equal("hari"))
+			gomega.Expect(workbook.GetCellValue("SampleDropdownCatalog", "F3")).To(gomega.Equal("minggu"))
+			gomega.Expect(workbook.GetCellValue("SampleDropdownCatalog", "F4")).To(gomega.Equal("bulan"))
+			gomega.Expect(workbook.GetCellValue("SampleDropdownCatalog", "F5")).To(gomega.Equal("tahun"))
+			gomega.Expect(workbook.GetCellValue("SampleDropdownCatalog", "I2")).To(gomega.Equal("Darah"))
+			gomega.Expect(workbook.GetCellValue("SampleDropdownCatalog", "J2")).To(gomega.Equal("Sapi"))
+
+			importedSamples, err := ParseSamplesFromTemplateExcel(bytes.NewReader(buf.Bytes()))
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(importedSamples).To(gomega.HaveLen(1))
+			gomega.Expect(importedSamples[0].LocationSmpl).To(gomega.Equal("Lampung"))
+			gomega.Expect(importedSamples[0].TotalSample).To(gomega.Equal(int64(1)))
+
+			hasSampleModelName := false
+			hasSpecimenName := false
+			hasSpeciesName := false
+			for _, definedName := range workbook.GetDefinedName() {
+				if definedName.Name == "SIBVETSampleModels" &&
+					strings.Contains(definedName.RefersTo, "SampleDropdownCatalog") {
+					hasSampleModelName = true
+				}
+				if definedName.Name == "SIBVETSpecimens1" &&
+					strings.Contains(definedName.RefersTo, "SampleDropdownCatalog") {
+					hasSpecimenName = true
+				}
+				if definedName.Name == "SIBVETAnimals1" &&
+					strings.Contains(definedName.RefersTo, "SampleDropdownCatalog") {
+					hasSpeciesName = true
+				}
+			}
+			gomega.Expect(hasSampleModelName).To(gomega.BeTrue())
+			gomega.Expect(hasSpecimenName).To(gomega.BeTrue())
+			gomega.Expect(hasSpeciesName).To(gomega.BeTrue())
+		})
+
+		ginkgo.It("keeps the sample location column free text without a dropdown", func() {
+			options := dto.SampleTemplateDropdownOptions{
+				SampleLocations: []string{"Lampung", "Lampung Selatan", "Jatiagung", "Jatimulyo"},
+			}
+			buf, err := GenerateSampleTemplateExcelWithDropdownOptions(nil, options)
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+			workbook, err := excelize.OpenReader(bytes.NewReader(buf.Bytes()))
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			validations, err := workbook.GetDataValidations("SampleTemplate")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(validations).To(gomega.BeEmpty())
+
+			// Pengguna mengetik lokasi sendiri, tanpa dropdown.
+			gomega.Expect(workbook.SetCellValue("SampleTemplate", "M2", "Desa Suka Maju")).To(gomega.Succeed())
+			typedTemplate := new(bytes.Buffer)
+			gomega.Expect(workbook.Write(typedTemplate)).To(gomega.Succeed())
+
+			reopened, err := excelize.OpenReader(bytes.NewReader(typedTemplate.Bytes()))
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			validations, err = reopened.GetDataValidations("SampleTemplate")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(validations).To(gomega.BeEmpty())
+			gomega.Expect(reopened.GetCellValue("SampleTemplate", "M2")).To(gomega.Equal("Desa Suka Maju"))
+
+			importedSamples, err := ParseSamplesFromTemplateExcel(bytes.NewReader(typedTemplate.Bytes()))
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(importedSamples).To(gomega.HaveLen(1))
+			gomega.Expect(importedSamples[0].LocationSmpl).To(gomega.Equal("Desa Suka Maju"))
+		})
+
+		ginkgo.It("removes unused columns from uploaded templates", func() {
+			workbook := excelize.NewFile()
+			sheet := workbook.GetSheetName(0)
+			headers := []string{
+				"Kode Sampel",
+				"Model Sampel",
+				"Tanggal Produksi",
+				"Tanggal Kadaluarsa",
+				"Volume",
+				"Jenis Lokasi",
+				"Jenis Uji",
+			}
+			for idx, header := range headers {
+				column, err := excelize.ColumnNumberToName(idx + 1)
+				gomega.Expect(err).ToNot(gomega.HaveOccurred())
+				gomega.Expect(workbook.SetCellValue(sheet, column+"1", header)).To(gomega.Succeed())
+			}
+			gomega.Expect(workbook.SetCellValue(sheet, "A2", "S-001")).To(gomega.Succeed())
+			gomega.Expect(workbook.SetCellValue(sheet, "B2", "Serum")).To(gomega.Succeed())
+			gomega.Expect(workbook.SetCellValue(sheet, "C2", "2026-01-01")).To(gomega.Succeed())
+			gomega.Expect(workbook.SetCellValue(sheet, "D2", "2026-02-01")).To(gomega.Succeed())
+			gomega.Expect(workbook.SetCellValue(sheet, "E2", "5 ml")).To(gomega.Succeed())
+			gomega.Expect(workbook.SetCellValue(sheet, "F2", "Peternakan")).To(gomega.Succeed())
+			gomega.Expect(workbook.SetCellValue(sheet, "G2", "PCR")).To(gomega.Succeed())
+			legacyValidation := excelize.NewDataValidation(true)
+			legacyValidation.Sqref = "G2:G5000"
+			gomega.Expect(legacyValidation.SetDropList([]string{"legacy test"})).To(gomega.Succeed())
+			gomega.Expect(workbook.AddDataValidation(sheet, legacyValidation)).To(gomega.Succeed())
+
+			uploadedTemplate := new(bytes.Buffer)
+			gomega.Expect(workbook.Write(uploadedTemplate)).To(gomega.Succeed())
+			selectedServices := []models.TestService{
+				{ID: 9, TestName: "ELISA", UnitLab: "Virologi"},
+				{ID: 5, TestName: "PCR", UnitLab: "Virologi"},
+			}
+			gomega.Expect(db.DB.Create(&selectedServices).Error).ToNot(gomega.HaveOccurred())
+
+			cleanedTemplate, err := NewSubmissionService().ApplyTestServicesToUploadedTemplate(
+				uploadedTemplate.Bytes(),
+				[]uint{9, 5},
+			)
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+			cleanedWorkbook, err := excelize.OpenReader(bytes.NewReader(cleanedTemplate.Bytes()))
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			rows, err := cleanedWorkbook.GetRows(sheet)
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(rows[0]).To(gomega.Equal([]string{"Kode Sampel", "Model Sampel", "Jenis Uji"}))
+			gomega.Expect(rows[1]).To(gomega.Equal([]string{"S-001", "Serum", "PCR"}))
+
+			catalogRows, err := cleanedWorkbook.GetRows("TestServiceCatalog")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(catalogRows[1][2]).To(gomega.Equal("9 - ELISA"))
+			gomega.Expect(catalogRows[2][2]).To(gomega.Equal("5 - PCR"))
+
+			validations, err := cleanedWorkbook.GetDataValidations(sheet)
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(validations).To(gomega.HaveLen(1))
+			gomega.Expect(validations[0].Sqref).To(gomega.Equal("C2:C5000"))
+			gomega.Expect(validations[0].Formula1).To(gomega.Equal("SIBVETSelectedTestServices"))
+			testTypeWidth, err := cleanedWorkbook.GetColWidth(sheet, "C")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(testTypeWidth).To(gomega.Equal(float64(20)))
 		})
 
 		ginkgo.It("parses valid sample template rows", func() {
@@ -757,6 +1078,30 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 			gomega.Expect(sampleRows[1][16]).To(gomega.Equal("5 ml"))
 			gomega.Expect(sampleRows[1][17]).To(gomega.Equal("Baik"))
 			gomega.Expect(sampleRows[1][18]).To(gomega.Equal("1"))
+		})
+	})
+
+	ginkgo.Describe("SubmissionDraft", func() {
+		ginkgo.It("upserts and deletes a draft scoped to the customer", func() {
+			service := NewSubmissionService()
+			first, err := service.SaveDraft(22, `{"step":1}`)
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+			updated, err := service.SaveDraft(22, `{"step":2}`)
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(updated.ID).To(gomega.Equal(first.ID))
+			gomega.Expect(updated.Payload).To(gomega.Equal(`{"step":2}`))
+
+			other, err := service.SaveDraft(23, `{"step":3}`)
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(other.ID).ToNot(gomega.Equal(updated.ID))
+
+			gomega.Expect(service.DeleteDraft(22)).To(gomega.Succeed())
+			_, err = service.GetDraft(22)
+			gomega.Expect(err).To(gomega.MatchError(gorm.ErrRecordNotFound))
+			remaining, err := service.GetDraft(23)
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(remaining.Payload).To(gomega.Equal(`{"step":3}`))
 		})
 	})
 })

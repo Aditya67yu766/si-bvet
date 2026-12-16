@@ -14,6 +14,13 @@ export const rejectUser = (userId) =>
 export const getAdminSubmissions = (params = "") =>
   apiFetch(`/admin/submissions${params}`);
 
+export const deleteVerifiedSubmission = (id, data) =>
+  apiFetch(`/admin/submissions/${id}`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+
 export const getBimtekMagangApplications = () =>
   apiFetch("/admin/bimtek-magang");
 

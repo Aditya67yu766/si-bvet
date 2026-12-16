@@ -34,6 +34,7 @@ type DocumentStorage interface {
 	SaveBimtekMagangPaymentProof(ctx context.Context, fileHeader *multipart.FileHeader) (string, error)
 	ReadBimtekMagangPaymentProof(ctx context.Context, location string) ([]byte, error)
 	DeleteBimtekMagangFiles(ctx context.Context, locations []string) (int, error)
+	DeleteSubmissionFiles(ctx context.Context, locations []string) (int, error)
 }
 
 type LocalDocumentStorage struct {
@@ -152,6 +153,86 @@ func (s *LocalDocumentStorage) DeleteBimtekMagangFiles(ctx context.Context, loca
 		}
 	}
 	return failed, firstErr
+}
+
+func (s *LocalDocumentStorage) DeleteSubmissionFiles(ctx context.Context, locations []string) (int, error) {
+	_ = ctx
+	filePaths := make([]string, 0, len(locations))
+	for _, location := range locations {
+		filePath, err := s.localSubmissionFilePath(location)
+		if err != nil {
+			return len(locations), err
+		}
+		filePaths = append(filePaths, filePath)
+	}
+
+	failed := 0
+	var firstErr error
+	for _, filePath := range filePaths {
+		if err := os.Remove(filePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			failed++
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return failed, firstErr
+}
+
+func (s *LocalDocumentStorage) localSubmissionFilePath(location string) (string, error) {
+	var relativePath string
+	switch {
+	case strings.HasPrefix(location, "/uploads/"):
+		relativePath = strings.TrimPrefix(location, "/uploads/")
+	case strings.HasPrefix(filepath.ToSlash(location), "internal/uploads/"):
+		relativePath = strings.TrimPrefix(filepath.ToSlash(location), "internal/uploads/")
+	case strings.HasPrefix(filepath.ToSlash(location), "uploads/"):
+		relativePath = strings.TrimPrefix(filepath.ToSlash(location), "uploads/")
+	default:
+		return "", fmt.Errorf("invalid local submission file location")
+	}
+
+	cleanPath := filepath.Clean(filepath.FromSlash(relativePath))
+	normalizedPath := filepath.ToSlash(cleanPath)
+	if filepath.IsAbs(cleanPath) || normalizedPath != filepath.ToSlash(filepath.FromSlash(relativePath)) ||
+		strings.HasPrefix(normalizedPath, "../") ||
+		!hasUploadDirectory(normalizedPath, "submission-attachments", "billing-proofs", "lhu") {
+		return "", fmt.Errorf("invalid local submission file location")
+	}
+
+	baseDir, err := filepath.Abs(s.baseDir)
+	if err != nil {
+		return "", err
+	}
+	filePath := filepath.Join(baseDir, cleanPath)
+	relativeToBase, err := filepath.Rel(baseDir, filePath)
+	if err != nil || relativeToBase == ".." || strings.HasPrefix(relativeToBase, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("local submission file is outside the upload directory")
+	}
+	info, err := os.Lstat(filePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return filePath, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("local submission upload is not a regular file")
+	}
+	resolvedBase, err := filepath.EvalSymlinks(baseDir)
+	if err != nil {
+		return "", err
+	}
+	resolvedFile, err := filepath.EvalSymlinks(filePath)
+	if err != nil {
+		return "", err
+	}
+	resolvedRelative, err := filepath.Rel(resolvedBase, resolvedFile)
+	if err != nil || resolvedRelative == ".." ||
+		strings.HasPrefix(resolvedRelative, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("local submission file resolves outside the upload directory")
+	}
+	return filePath, nil
 }
 
 func (s *LocalDocumentStorage) localBimtekMagangFilePath(location string) (string, error) {
@@ -421,6 +502,30 @@ func (s *GCSDocumentStorage) DeleteBimtekMagangFiles(ctx context.Context, locati
 	return failed, firstErr
 }
 
+func (s *GCSDocumentStorage) DeleteSubmissionFiles(ctx context.Context, locations []string) (int, error) {
+	objectNames := make([]string, 0, len(locations))
+	for _, location := range locations {
+		bucketName, objectName, ok := parseGCSLocation(location)
+		if !ok || bucketName != s.bucketName || !isSubmissionObjectName(objectName) {
+			return len(locations), fmt.Errorf("invalid or unsupported GCS submission file location")
+		}
+		objectNames = append(objectNames, objectName)
+	}
+
+	failed := 0
+	var firstErr error
+	for _, objectName := range objectNames {
+		err := s.client.Bucket(s.bucketName).Object(objectName).Delete(ctx)
+		if err != nil && !errors.Is(err, storage.ErrObjectNotExist) {
+			failed++
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return failed, firstErr
+}
+
 func readBillingProof(reader io.Reader) ([]byte, error) {
 	content, err := io.ReadAll(io.LimitReader(reader, 5*1024*1024+1))
 	if err != nil {
@@ -438,6 +543,24 @@ func isBimtekMagangObjectName(objectName string) bool {
 	}
 	return strings.HasPrefix(objectName, "bimtek-magang/") ||
 		strings.HasPrefix(objectName, "bimtek-magang-payment-proofs/")
+}
+
+func isSubmissionObjectName(objectName string) bool {
+	if path.IsAbs(objectName) || path.Clean(objectName) != objectName {
+		return false
+	}
+	return strings.HasPrefix(objectName, "submission-attachments/") ||
+		strings.HasPrefix(objectName, "billing-proofs/") ||
+		strings.HasPrefix(objectName, "lhu/")
+}
+
+func hasUploadDirectory(filePath string, directories ...string) bool {
+	for _, directory := range directories {
+		if filePath == directory || strings.HasPrefix(filePath, directory+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *GCSDocumentStorage) signBytesWithIAM(b []byte) ([]byte, error) {

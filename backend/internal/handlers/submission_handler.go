@@ -1,14 +1,18 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"si-bvet/internal/dto"
 	"si-bvet/internal/models"
+	"si-bvet/internal/repositories"
 	"si-bvet/internal/services"
 	"si-bvet/internal/storage"
 	"si-bvet/internal/utils"
@@ -16,7 +20,11 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
+
+const maxSubmissionDraftPayloadSize = 5 * 1024 * 1024
+const maxSampleTemplateOptionsPayloadSize = 2 * 1024 * 1024
 
 type SubmissionHandler struct {
 	Service     services.SubmissionServiceInterface
@@ -122,6 +130,91 @@ func (h *SubmissionHandler) CreateSubmission(c *gin.Context) {
 	utils.DataResponse(c, http.StatusOK, "Submission created successfully", submissionObj)
 }
 
+func (h *SubmissionHandler) GetSubmissionDraft(c *gin.Context) {
+	userID, err := GetUserID(c)
+	if err != nil {
+		RespondUserIDError(c, err)
+		return
+	}
+
+	draft, err := h.Service.GetDraft(userID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		utils.DataResponse(c, http.StatusOK, "No saved draft", nil)
+		return
+	}
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusInternalServerError, "failed to retrieve submission draft")
+		return
+	}
+
+	utils.DataResponse(c, http.StatusOK, "Submission draft retrieved successfully", gin.H{
+		"payload":    json.RawMessage(draft.Payload),
+		"updated_at": draft.UpdatedAt,
+	})
+}
+
+func (h *SubmissionHandler) SaveSubmissionDraft(c *gin.Context) {
+	userID, err := GetUserID(c)
+	if err != nil {
+		RespondUserIDError(c, err)
+		return
+	}
+
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSubmissionDraftPayloadSize)
+	var req dto.SaveSubmissionDraftRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "invalid draft payload")
+		return
+	}
+	if len(req.Payload) == 0 || len(req.Payload) > maxSubmissionDraftPayloadSize {
+		utils.ErrorResponse(c, http.StatusBadRequest, "draft payload must be a JSON object up to 5 MB")
+		return
+	}
+
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(req.Payload, &payload); err != nil || payload == nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "draft payload must be a JSON object")
+		return
+	}
+	var draftData struct {
+		Step    int                        `json:"step"`
+		Step1   map[string]json.RawMessage `json:"step1"`
+		Samples []json.RawMessage          `json:"samples"`
+		Step3   map[string]json.RawMessage `json:"step3"`
+	}
+	if err := json.Unmarshal(req.Payload, &draftData); err != nil ||
+		draftData.Step < 1 || draftData.Step > 3 ||
+		draftData.Step1 == nil || draftData.Samples == nil || draftData.Step3 == nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "draft payload is missing valid form data")
+		return
+	}
+
+	draft, err := h.Service.SaveDraft(userID, string(req.Payload))
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusInternalServerError, "failed to save submission draft")
+		return
+	}
+
+	utils.DataResponse(c, http.StatusOK, "Submission draft saved successfully", gin.H{
+		"updated_at": draft.UpdatedAt,
+	})
+}
+
+func (h *SubmissionHandler) DeleteSubmissionDraft(c *gin.Context) {
+	userID, err := GetUserID(c)
+	if err != nil {
+		RespondUserIDError(c, err)
+		return
+	}
+
+	if err := h.Service.DeleteDraft(userID); err != nil {
+		utils.ErrorResponse(c, http.StatusInternalServerError, "failed to delete submission draft")
+		return
+	}
+
+	utils.MessageResponse(c, http.StatusOK, "Submission draft deleted successfully")
+}
+
 func (h *SubmissionHandler) GetMySubmissions(c *gin.Context) {
 	userID, err := GetUserID(c)
 	if err != nil {
@@ -184,6 +277,93 @@ func (h *SubmissionHandler) GetAllSubmissions(c *gin.Context) {
 	})
 }
 
+func (h *SubmissionHandler) DeleteVerifiedSubmission(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		utils.ErrorResponse(c, http.StatusBadRequest, "ID pengajuan tidak valid.")
+		return
+	}
+
+	userID, err := GetUserID(c)
+	if err != nil {
+		RespondUserIDError(c, err)
+		return
+	}
+	role, err := GetRole(c)
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusUnauthorized, "Sesi admin tidak valid.")
+		return
+	}
+
+	var request struct {
+		CurrentPassword string `json:"current_password"`
+		Reason          string `json:"reason"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4*1024)
+	if err := c.ShouldBindJSON(&request); err != nil {
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			utils.ErrorResponse(c, http.StatusRequestEntityTooLarge, "Ukuran permintaan penghapusan terlalu besar.")
+			return
+		}
+		utils.ErrorResponse(c, http.StatusBadRequest, "Password akun dan alasan penghapusan wajib diisi.")
+		return
+	}
+	request.Reason = strings.TrimSpace(request.Reason)
+	if strings.TrimSpace(request.CurrentPassword) == "" || request.Reason == "" {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Password akun dan alasan penghapusan wajib diisi.")
+		return
+	}
+	if len(request.Reason) > 500 {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Alasan penghapusan maksimal 500 karakter.")
+		return
+	}
+	if err := services.ReauthenticateAdminAction(userID, role, request.CurrentPassword); err != nil {
+		if errors.Is(err, services.ErrAdminReauthenticationFailed) {
+			utils.ErrorResponse(c, http.StatusForbidden, "Password akun salah. Silakan coba lagi.")
+		} else if errors.Is(err, services.ErrAdminReauthenticationUnavailable) {
+			utils.ErrorResponse(c, http.StatusUnauthorized, "Sesi admin sudah tidak aktif. Silakan masuk kembali.")
+		} else {
+			utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal memverifikasi ulang akun admin.")
+		}
+		return
+	}
+
+	fileLocations, err := services.DeleteVerifiedSubmissionWithAudit(
+		uint(id), userID, role, request.Reason, c.ClientIP(), c.Request.Method, c.FullPath(),
+	)
+	if err != nil {
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			utils.ErrorResponse(c, http.StatusNotFound, "Pengajuan tidak ditemukan.")
+		case errors.Is(err, repositories.ErrSubmissionNotVerified):
+			utils.ErrorResponse(c, http.StatusConflict, "Hanya pengajuan yang sudah diverifikasi yang dapat dihapus.")
+		case errors.Is(err, repositories.ErrSubmissionHasPaidBilling):
+			utils.ErrorResponse(c, http.StatusConflict, "Pengajuan memiliki tagihan yang sudah dibayar sehingga tidak dapat dihapus.")
+		case errors.Is(err, repositories.ErrSubmissionFilesShared):
+			utils.ErrorResponse(c, http.StatusConflict, "Berkas pengajuan digunakan oleh data lain sehingga tidak dapat dihapus dengan aman.")
+		case errors.Is(err, repositories.ErrSubmissionDeleteActorDenied):
+			utils.ErrorResponse(c, http.StatusUnauthorized, "Sesi admin sudah tidak aktif. Silakan masuk kembali.")
+		default:
+			utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal menghapus pengajuan sampel.")
+		}
+		return
+	}
+
+	pendingFiles, cleanupErr := h.fileStorage.DeleteSubmissionFiles(c.Request.Context(), fileLocations)
+	if cleanupErr != nil || pendingFiles > 0 {
+		log.Printf("[ERROR] sample submission %d deleted, but %d associated file(s) could not be removed: %v", id, pendingFiles, cleanupErr)
+		utils.DataResponse(
+			c,
+			http.StatusOK,
+			"Pengajuan berhasil dihapus, tetapi sebagian berkas belum berhasil dibersihkan. Hubungi administrator.",
+			gin.H{"file_cleanup_pending": pendingFiles},
+		)
+		return
+	}
+	utils.MessageResponse(c, http.StatusOK, "Pengajuan sampel dan seluruh berkas terkait berhasil dihapus.")
+}
+
 func (h *SubmissionHandler) ApproveSubmission(c *gin.Context) {
 	id, err := GetUintParam(c, "id")
 	if err != nil {
@@ -202,155 +382,155 @@ func (h *SubmissionHandler) ApproveSubmission(c *gin.Context) {
 }
 
 func (h *SubmissionHandler) GetSubmissionByIDForCustomer(c *gin.Context) {
-    userID, err := GetUserID(c)
-    if err != nil {
-        RespondUserIDError(c, err)
-        return
-    }
+	userID, err := GetUserID(c)
+	if err != nil {
+		RespondUserIDError(c, err)
+		return
+	}
 
-    id, err := GetUintParam(c, "id")
-    if err != nil {
-        utils.ErrorResponse(c, http.StatusBadRequest, "invalid submission id")
-        return
-    }
+	id, err := GetUintParam(c, "id")
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "invalid submission id")
+		return
+	}
 
-    submission, err := h.Service.GetSubmissionByIDForUser(id, userID)
-    if err != nil {
-        if err.Error() == "unauthorized" {
-            utils.ErrorResponse(c, http.StatusForbidden, err.Error())
-            return
-        }
+	submission, err := h.Service.GetSubmissionByIDForUser(id, userID)
+	if err != nil {
+		if err.Error() == "unauthorized" {
+			utils.ErrorResponse(c, http.StatusForbidden, err.Error())
+			return
+		}
 
-        if strings.Contains(strings.ToLower(err.Error()), "record not found") {
-            utils.ErrorResponse(c, http.StatusNotFound, err.Error())
-            return
-        }
+		if strings.Contains(strings.ToLower(err.Error()), "record not found") {
+			utils.ErrorResponse(c, http.StatusNotFound, err.Error())
+			return
+		}
 
-        utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
-        return
-    }
+		utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
+		return
+	}
 
 	// Resolve attachment doc URL
 	if resolved, err := ResolveDocumentLocation(c.Request.Context(), h.fileStorage, submission.AttachmentDoc); err == nil {
 		submission.AttachmentDoc = resolved
 	}
 
-    utils.DataResponse(c, http.StatusOK, "Submission retrieved successfully", buildCustomerSubmissionDetailResponse(submission))
+	utils.DataResponse(c, http.StatusOK, "Submission retrieved successfully", buildCustomerSubmissionDetailResponse(submission))
 }
 
 func buildCustomerSubmissionDetailResponse(submission models.Submission) dto.SubmissionCustomerDetailResponse {
-    resp := dto.SubmissionCustomerDetailResponse{
-        ID:                submission.ID,
-        NoRegistration:    submission.NoRegistration,
-        NoEpi:             submission.NoEpi,
-        NoTicket:          submission.NoTicket,
-        TypeService:       submission.TypeService,
-        PurposeOfTest:     submission.PurposeOfTest,
-        DateOfSend:        submission.DateOfSend,
-        DateOfReceive:     submission.DateOfReceive,
-        SampleTaker:       submission.SampleTaker,
-        IDIsikhnas:        submission.IDIsikhnas,
-        DiagnosisRequired: submission.DiagnosisRequired,
-        AgendaNo:          submission.AgendaNo,
-        CustLetterNo:      submission.CustLetterNo,
-        CourierName:       submission.CourierName,
-        CourierContact:    submission.CourierContact,
-        Notes:             submission.Notes,
-        SamplesCount:      submission.SamplesCount,
-        ProcessStatus:     submission.ProcessStatus,
-        AttachmentDoc:     submission.AttachmentDoc,
-        CreatedAt:         submission.CreatedAt,
-        UpdatedAt:         submission.UpdatedAt,
-    }
+	resp := dto.SubmissionCustomerDetailResponse{
+		ID:                submission.ID,
+		NoRegistration:    submission.NoRegistration,
+		NoEpi:             submission.NoEpi,
+		NoTicket:          submission.NoTicket,
+		TypeService:       submission.TypeService,
+		PurposeOfTest:     submission.PurposeOfTest,
+		DateOfSend:        submission.DateOfSend,
+		DateOfReceive:     submission.DateOfReceive,
+		SampleTaker:       submission.SampleTaker,
+		IDIsikhnas:        submission.IDIsikhnas,
+		DiagnosisRequired: submission.DiagnosisRequired,
+		AgendaNo:          submission.AgendaNo,
+		CustLetterNo:      submission.CustLetterNo,
+		CourierName:       submission.CourierName,
+		CourierContact:    submission.CourierContact,
+		Notes:             submission.Notes,
+		SamplesCount:      submission.SamplesCount,
+		ProcessStatus:     submission.ProcessStatus,
+		AttachmentDoc:     submission.AttachmentDoc,
+		CreatedAt:         submission.CreatedAt,
+		UpdatedAt:         submission.UpdatedAt,
+	}
 
-    if len(submission.Samples) > 0 {
-        resp.Samples = make([]dto.SubmissionCustomerSampleResponse, 0, len(submission.Samples))
-        for _, sample := range submission.Samples {
-            resp.Samples = append(resp.Samples, buildCustomerSampleResponse(sample))
-        }
-    }
+	if len(submission.Samples) > 0 {
+		resp.Samples = make([]dto.SubmissionCustomerSampleResponse, 0, len(submission.Samples))
+		for _, sample := range submission.Samples {
+			resp.Samples = append(resp.Samples, buildCustomerSampleResponse(sample))
+		}
+	}
 
-    if submission.Billing != nil {
-        resp.Billing = &dto.SubmissionCustomerBillingResponse{
-            ID:            submission.Billing.ID,
-            EBillingCode:  submission.Billing.EBillingCode,
-            TotalAmount:   submission.Billing.TotalAmount,
-            PaymentStatus: submission.Billing.PaymentStatus,
-            PaidAt:        submission.Billing.PaidAt,
-            IssuedAt:      submission.Billing.IssuedAt,
-            InvoiceDoc:    submission.Billing.InvoiceDoc,
-            ProofPayment:  submission.Billing.ProofPayment,
-        }
-    }
+	if submission.Billing != nil {
+		resp.Billing = &dto.SubmissionCustomerBillingResponse{
+			ID:            submission.Billing.ID,
+			EBillingCode:  submission.Billing.EBillingCode,
+			TotalAmount:   submission.Billing.TotalAmount,
+			PaymentStatus: submission.Billing.PaymentStatus,
+			PaidAt:        submission.Billing.PaidAt,
+			IssuedAt:      submission.Billing.IssuedAt,
+			InvoiceDoc:    submission.Billing.InvoiceDoc,
+			ProofPayment:  submission.Billing.ProofPayment,
+		}
+	}
 
-    if submission.LHU != nil {
-        resp.LHUDocument = &dto.SubmissionCustomerLHUResponse{
-            ID:        submission.LHU.ID,
-            NoLhu:     submission.LHU.NoLhu,
-            FilePath:  submission.LHU.FilePath,
-            DateOfPub: submission.LHU.DateOfPub,
-        }
-    }
+	if submission.LHU != nil {
+		resp.LHUDocument = &dto.SubmissionCustomerLHUResponse{
+			ID:        submission.LHU.ID,
+			NoLhu:     submission.LHU.NoLhu,
+			FilePath:  submission.LHU.FilePath,
+			DateOfPub: submission.LHU.DateOfPub,
+		}
+	}
 
-    return resp
+	return resp
 }
 
 func buildCustomerSampleResponse(sample models.Sample) dto.SubmissionCustomerSampleResponse {
-    resp := dto.SubmissionCustomerSampleResponse{
-        ID:             sample.ID,
-        SampleModel:    sample.SampleModel,
-        SampleCodeCust: sample.SampleCodeCust,
-        SpecimenGroup:  sample.SpecimenGroup,
-        SpecimenType:   sample.SpecimenType,
-        Species:        sample.Species,
-        Preservative:   sample.Preservative,
-        Packaging:      sample.Packaging,
-        ProductionDate: sample.ProductionDate,
-        ExpiredDate:    sample.ExpiredDate,
-        Sex:            sample.Sex,
-        Age:            sample.Age,
-        UnitAge:        sample.UnitAge,
-        Owner:          sample.Owner,
-        TestType:       sample.TestType,
-        LocationType:   sample.LocationType,
-        LocationSmpl:   sample.LocationSmpl,
-        IsVaccinated:   sample.IsVaccinated,
-        Volume:         sample.Volume,
-        Condition:      sample.Condition,
-        TotalSample:    sample.TotalSample,
-    }
+	resp := dto.SubmissionCustomerSampleResponse{
+		ID:             sample.ID,
+		SampleModel:    sample.SampleModel,
+		SampleCodeCust: sample.SampleCodeCust,
+		SpecimenGroup:  sample.SpecimenGroup,
+		SpecimenType:   sample.SpecimenType,
+		Species:        sample.Species,
+		Preservative:   sample.Preservative,
+		Packaging:      sample.Packaging,
+		ProductionDate: sample.ProductionDate,
+		ExpiredDate:    sample.ExpiredDate,
+		Sex:            sample.Sex,
+		Age:            sample.Age,
+		UnitAge:        sample.UnitAge,
+		Owner:          sample.Owner,
+		TestType:       sample.TestType,
+		LocationType:   sample.LocationType,
+		LocationSmpl:   sample.LocationSmpl,
+		IsVaccinated:   sample.IsVaccinated,
+		Volume:         sample.Volume,
+		Condition:      sample.Condition,
+		TotalSample:    sample.TotalSample,
+	}
 
-    if len(sample.TestRequests) > 0 {
-        resp.TestRequests = make([]dto.SubmissionCustomerTestRequestResponse, 0, len(sample.TestRequests))
-        for _, testRequest := range sample.TestRequests {
-            resp.TestRequests = append(resp.TestRequests, buildCustomerTestRequestResponse(testRequest))
-        }
-    }
+	if len(sample.TestRequests) > 0 {
+		resp.TestRequests = make([]dto.SubmissionCustomerTestRequestResponse, 0, len(sample.TestRequests))
+		for _, testRequest := range sample.TestRequests {
+			resp.TestRequests = append(resp.TestRequests, buildCustomerTestRequestResponse(testRequest))
+		}
+	}
 
-    return resp
+	return resp
 }
 
 func buildCustomerTestRequestResponse(testRequest models.TestRequest) dto.SubmissionCustomerTestRequestResponse {
-    resp := dto.SubmissionCustomerTestRequestResponse{
-        ID:            testRequest.ID,
-        TestServiceID: testRequest.TestServiceID,
-        PriceAtMoment: testRequest.PriceAtMoment,
-    }
+	resp := dto.SubmissionCustomerTestRequestResponse{
+		ID:            testRequest.ID,
+		TestServiceID: testRequest.TestServiceID,
+		PriceAtMoment: testRequest.PriceAtMoment,
+	}
 
-    resp.TestService = &dto.SubmissionCustomerTestServiceResponse{
-        ID:            testRequest.TestService.ID,
-        TestName:      testRequest.TestService.TestName,
-        UnitLab:       testRequest.TestService.UnitLab,
-        Target:        testRequest.TestService.Target,
-        Method:        testRequest.TestService.Method,
-        ResultType:    testRequest.TestService.ResultType,
-        TestReference: testRequest.TestService.TestReference,
-        Price:         testRequest.TestService.Price,
-        Duration:      testRequest.TestService.Duration,
-        Description:   testRequest.TestService.Description,
-    }
+	resp.TestService = &dto.SubmissionCustomerTestServiceResponse{
+		ID:            testRequest.TestService.ID,
+		TestName:      testRequest.TestService.TestName,
+		UnitLab:       testRequest.TestService.UnitLab,
+		Target:        testRequest.TestService.Target,
+		Method:        testRequest.TestService.Method,
+		ResultType:    testRequest.TestService.ResultType,
+		TestReference: testRequest.TestService.TestReference,
+		Price:         testRequest.TestService.Price,
+		Duration:      testRequest.TestService.Duration,
+		Description:   testRequest.TestService.Description,
+	}
 
-    return resp
+	return resp
 }
 
 func (h *SubmissionHandler) RejectSubmission(c *gin.Context) {
@@ -473,141 +653,160 @@ func (h *SubmissionHandler) DownloadSampleTemplate(c *gin.Context) {
 		return
 	}
 
-	 if uploadedTemplate != nil {
-        if len(testServiceIDs) > 0 {
-            templateBytes, err := h.readUploadedTemplateBytes(c, uploadedTemplate.FilePath)
-            if err != nil {
-                utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
-                return
-            }
+	if uploadedTemplate != nil {
+		templateBytes, err := h.readUploadedTemplateBytes(c, uploadedTemplate.FilePath)
+		if err != nil {
+			utils.ErrorResponse(c, http.StatusInternalServerError, fmt.Sprintf("failed to read uploaded template: %v", err))
+			return
+		}
 
-            fileBuffer, err := h.Service.ApplyTestServicesToUploadedTemplate(templateBytes, testServiceIDs)
-            if err != nil {
-                utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
-                return
-            }
+		fileBuffer, err := h.Service.ApplyTestServicesToUploadedTemplate(templateBytes, testServiceIDs)
+		if err != nil {
+			utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
+			return
+		}
 
-            fileName := uploadedTemplate.FileName
-            if strings.TrimSpace(fileName) == "" {
-                fileName = "sample_template.xlsx"
-            }
+		fileName := uploadedTemplate.FileName
+		if strings.TrimSpace(fileName) == "" {
+			fileName = "sample_template.xlsx"
+		}
 
-            c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", fileName))
-            c.Data(
-                http.StatusOK,
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                fileBuffer.Bytes(),
-            )
-            return
-        }
+		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", fileName))
+		c.Data(
+			http.StatusOK,
+			"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+			fileBuffer.Bytes(),
+		)
+		return
+	}
 
-        resolvedLocation, err := ResolveDocumentLocation(c.Request.Context(), h.fileStorage, uploadedTemplate.FilePath)
-        if err != nil {
-            utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
-            return
-        }
+	// Jika tidak ada template yang diupload, gunakan template default
+	if len(testServiceIDs) > 0 {
+		fileBuffer, err := h.Service.GetSampleTemplateWithTestServices(testServiceIDs)
+		if err != nil {
+			utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
+			return
+		}
 
-        if strings.HasPrefix(strings.ToLower(resolvedLocation), "http") {
-            c.Redirect(http.StatusFound, resolvedLocation)
-            return
-        }
+		c.Header("Content-Disposition", "attachment; filename=sample_template.xlsx")
+		c.Data(
+			http.StatusOK,
+			"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+			fileBuffer.Bytes(),
+		)
+		return
+	}
 
-        // Baca file dari disk dan stream isinya, jangan redirect untuk path lokal
-        templateBytes, err := h.readUploadedTemplateBytes(c, uploadedTemplate.FilePath)
-        if err != nil {
-            utils.ErrorResponse(c, http.StatusInternalServerError, fmt.Sprintf("failed to read uploaded template: %v", err))
-            return
-        }
-
-        fileName := uploadedTemplate.FileName
-        if strings.TrimSpace(fileName) == "" {
-            fileName = "sample_template.xlsx"
-        }
-        if uploadedTemplate.FileName == "" { // fallback
-            uploadedTemplate.FileName = "sample_template.xlsx"
-        }
-
-        c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", uploadedTemplate.FileName))
-        c.Data(
-            http.StatusOK,
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            templateBytes,
-        )
-        return
-    }
-
-    // Jika tidak ada template yang diupload, gunakan template default
-    if len(testServiceIDs) > 0 {
-        fileBuffer, err := h.Service.GetSampleTemplateWithTestServices(testServiceIDs)
-        if err != nil {
-            utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
-            return
-        }
-
-        c.Header("Content-Disposition", "attachment; filename=sample_template.xlsx")
-        c.Data(
-            http.StatusOK,
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            fileBuffer.Bytes(),
-        )
-        return
-    }
-
-    fileBuffer, err := h.Service.GetSampleTemplate()
-    if err != nil {
-        utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
-        return
-    }
+	fileBuffer, err := h.Service.GetSampleTemplate()
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
+		return
+	}
 
 	c.Header("Content-Disposition", "attachment; filename=sample_template.xlsx")
-    c.Data(
-        http.StatusOK,
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        fileBuffer.Bytes(),
-    )
-	
+	c.Data(
+		http.StatusOK,
+		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		fileBuffer.Bytes(),
+	)
+
+}
+
+func (h *SubmissionHandler) DownloadSampleTemplateWithDropdownOptions(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSampleTemplateOptionsPayloadSize)
+	var req dto.SampleTemplateDropdownRequest
+	decoder := json.NewDecoder(c.Request.Body)
+	if err := decoder.Decode(&req); err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "invalid sample template options payload")
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		utils.ErrorResponse(c, http.StatusBadRequest, "invalid sample template options payload")
+		return
+	}
+
+	uploadedTemplate, err := h.Service.GetUploadedSampleTemplate()
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	var fileBuffer *bytes.Buffer
+	fileName := "sample_template.xlsx"
+	if uploadedTemplate != nil {
+		templateBytes, err := h.readUploadedTemplateBytes(c, uploadedTemplate.FilePath)
+		if err != nil {
+			utils.ErrorResponse(c, http.StatusInternalServerError, fmt.Sprintf("failed to read uploaded template: %v", err))
+			return
+		}
+		fileBuffer, err = h.Service.ApplyDropdownOptionsToUploadedTemplate(
+			templateBytes,
+			req.TestServiceIDs,
+			req.DropdownOptions,
+		)
+		if err != nil {
+			utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if strings.TrimSpace(uploadedTemplate.FileName) != "" {
+			fileName = uploadedTemplate.FileName
+		}
+	} else {
+		fileBuffer, err = h.Service.GetSampleTemplateWithDropdownOptions(req.TestServiceIDs, req.DropdownOptions)
+		if err != nil {
+			utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", fileName))
+	c.Data(
+		http.StatusOK,
+		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		fileBuffer.Bytes(),
+	)
 }
 
 func (h *SubmissionHandler) readUploadedTemplateBytes(c *gin.Context, filePath string) ([]byte, error) {
-    resolvedLocation, err := ResolveDocumentLocation(c.Request.Context(), h.fileStorage, filePath)
-    if err != nil {
-        return nil, err
-    }
+	resolvedLocation, err := ResolveDocumentLocation(c.Request.Context(), h.fileStorage, filePath)
+	if err != nil {
+		return nil, err
+	}
 
-    if strings.TrimSpace(resolvedLocation) == "" {
-        return nil, fmt.Errorf("resolved template location is empty")
-    }
+	if strings.TrimSpace(resolvedLocation) == "" {
+		return nil, fmt.Errorf("resolved template location is empty")
+	}
 
-    lower := strings.ToLower(resolvedLocation)
+	lower := strings.ToLower(resolvedLocation)
 
-    if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-        req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, resolvedLocation, nil)
-        if err != nil {
-            return nil, err
-        }
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, resolvedLocation, nil)
+		if err != nil {
+			return nil, err
+		}
 
-        resp, err := http.DefaultClient.Do(req)
-        if err != nil {
-            return nil, err
-        }
-        defer func() {
-            _ = resp.Body.Close()
-        }()
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			_ = resp.Body.Close()
+		}()
 
-        if resp.StatusCode < 200 || resp.StatusCode > 299 {
-            return nil, fmt.Errorf("failed to download uploaded template: http %d", resp.StatusCode)
-        }
-	
-        return io.ReadAll(resp.Body)
+		if resp.StatusCode < 200 || resp.StatusCode > 299 {
+			return nil, fmt.Errorf("failed to download uploaded template: http %d", resp.StatusCode)
+		}
+
+		return io.ReadAll(resp.Body)
 	}
 
 	if strings.HasPrefix(resolvedLocation, "/uploads/") {
-        relative := strings.TrimPrefix(resolvedLocation, "/") // Menjadi "uploads/..."
-        localPath := filepath.Join("/app", filepath.FromSlash(relative))
-        return os.ReadFile(localPath)
-    }
+		relative := strings.TrimPrefix(resolvedLocation, "/") // Menjadi "uploads/..."
+		localPath := filepath.Join("/app", filepath.FromSlash(relative))
+		return os.ReadFile(localPath)
+	}
 
-    return os.ReadFile(resolvedLocation)
+	return os.ReadFile(resolvedLocation)
 }
 
 func parseUintListQueryParam(c *gin.Context, key string) ([]uint, error) {

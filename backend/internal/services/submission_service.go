@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -18,12 +19,14 @@ import (
 	"gorm.io/gorm"
 )
 
-
 type SubmissionServiceInterface interface {
 	Create(userID uint, req dto.SubmissionRequest) (models.Submission, error)
 	GetSubmissionsByUser(userID uint) ([]models.Submission, error)
 	GetSubmissionByID(submissionID uint) (models.Submission, error)
 	GetSubmissionByIDForUser(submissionID uint, userID uint) (models.Submission, error)
+	GetDraft(userID uint) (models.SubmissionDraft, error)
+	SaveDraft(userID uint, payload string) (models.SubmissionDraft, error)
+	DeleteDraft(userID uint) error
 	GetByUserPaginated(userID uint, page int, perPage int) ([]models.Submission, int64, error)
 	GetAll() ([]models.Submission, error)
 	GetAllPaginated(page int, perPage int) ([]models.Submission, int64, error)
@@ -33,7 +36,9 @@ type SubmissionServiceInterface interface {
 	GetTrackingTimeline(submissionID uint, userID uint) (dto.SubmissionTrackingTimelineResponse, error)
 	GetSampleTemplate() (*bytes.Buffer, error)
 	GetSampleTemplateWithTestServices(testServiceIDs []uint) (*bytes.Buffer, error)
+	GetSampleTemplateWithDropdownOptions(testServiceIDs []uint, options dto.SampleTemplateDropdownOptions) (*bytes.Buffer, error)
 	ApplyTestServicesToUploadedTemplate(templateBytes []byte, testServiceIDs []uint) (*bytes.Buffer, error) // NEW
+	ApplyDropdownOptionsToUploadedTemplate(templateBytes []byte, testServiceIDs []uint, options dto.SampleTemplateDropdownOptions) (*bytes.Buffer, error)
 	GetUploadedSampleTemplate() (*models.SubmissionSampleTemplate, error)
 	SaveUploadedSampleTemplate(userID uint, filePath string, fileName string) error
 	ImportSamplesFromTemplate(submissionID uint, file io.Reader) (dto.SampleTemplateImportResponse, error)
@@ -76,16 +81,28 @@ func (s *SubmissionService) GetSubmissionByID(submissionID uint) (models.Submiss
 }
 
 func (s *SubmissionService) GetSubmissionByIDForUser(submissionID uint, userID uint) (models.Submission, error) {
-    submission, err := repositories.GetSubmissionByIDForUser(submissionID, userID)
-    if err != nil {
-        return models.Submission{}, err
-    }
+	submission, err := repositories.GetSubmissionByIDForUser(submissionID, userID)
+	if err != nil {
+		return models.Submission{}, err
+	}
 
-    if submission.UserID != userID {
-        return models.Submission{}, errors.New("unauthorized")
-    }
+	if submission.UserID != userID {
+		return models.Submission{}, errors.New("unauthorized")
+	}
 
-    return submission, nil
+	return submission, nil
+}
+
+func (s *SubmissionService) GetDraft(userID uint) (models.SubmissionDraft, error) {
+	return repositories.GetSubmissionDraftByUser(userID)
+}
+
+func (s *SubmissionService) SaveDraft(userID uint, payload string) (models.SubmissionDraft, error) {
+	return repositories.SaveSubmissionDraft(userID, payload)
+}
+
+func (s *SubmissionService) DeleteDraft(userID uint) error {
+	return repositories.DeleteSubmissionDraft(userID)
 }
 
 func (s *SubmissionService) GetAllPaginated(page int, perPage int) ([]models.Submission, int64, error) {
@@ -113,30 +130,30 @@ func (s *SubmissionService) GetSampleTemplate() (*bytes.Buffer, error) {
 }
 
 func (s *SubmissionService) resolveOrderedTestServices(testServiceIDs []uint) ([]models.TestService, error) {
-    if len(testServiceIDs) == 0 {
-        return nil, nil
-    }
+	if len(testServiceIDs) == 0 {
+		return nil, nil
+	}
 
-    testServices, err := repositories.GetTestServicesByIDs(testServiceIDs)
-    if err != nil {
-        return nil, err
-    }
+	testServices, err := repositories.GetTestServicesByIDs(testServiceIDs)
+	if err != nil {
+		return nil, err
+	}
 
-    serviceMap := make(map[uint]models.TestService, len(testServices))
-    for _, service := range testServices {
-        serviceMap[service.ID] = service
-    }
+	serviceMap := make(map[uint]models.TestService, len(testServices))
+	for _, service := range testServices {
+		serviceMap[service.ID] = service
+	}
 
-    orderedServices := make([]models.TestService, 0, len(testServiceIDs))
-    for _, id := range testServiceIDs {
-        service, ok := serviceMap[id]
-        if !ok {
-            return nil, fmt.Errorf("test service with id %d not found", id)
-        }
-        orderedServices = append(orderedServices, service)
-    }
+	orderedServices := make([]models.TestService, 0, len(testServiceIDs))
+	for _, id := range testServiceIDs {
+		service, ok := serviceMap[id]
+		if !ok {
+			return nil, fmt.Errorf("test service with id %d not found", id)
+		}
+		orderedServices = append(orderedServices, service)
+	}
 
-    return orderedServices, nil
+	return orderedServices, nil
 }
 
 func (s *SubmissionService) GetSampleTemplateWithTestServices(testServiceIDs []uint) (*bytes.Buffer, error) {
@@ -152,118 +169,896 @@ func (s *SubmissionService) GetSampleTemplateWithTestServices(testServiceIDs []u
 	return GenerateSampleTemplateExcelWithTestServices(orderedServices)
 }
 
-func (s *SubmissionService) ApplyTestServicesToUploadedTemplate(templateBytes []byte, testServiceIDs []uint) (*bytes.Buffer, error) {
-    if len(templateBytes) == 0 {
-        return nil, errors.New("uploaded template is empty")
-    }
-
-    if len(testServiceIDs) == 0 {
-        return bytes.NewBuffer(templateBytes), nil
-    }
-
-    orderedServices, err := s.resolveOrderedTestServices(testServiceIDs)
-    if err != nil {
-        return nil, err
-    }
-
-    return InjectTestServiceDropdownIntoTemplate(templateBytes, orderedServices)
-}
-
-func InjectTestServiceDropdownIntoTemplate(templateBytes []byte, testServices []models.TestService) (*bytes.Buffer, error) {
-    if len(templateBytes) == 0 {
-        return nil, errors.New("template bytes are empty")
-    }
-    if len(testServices) == 0 {
-        return bytes.NewBuffer(templateBytes), nil
-    }
-
-    f, err := excelize.OpenReader(bytes.NewReader(templateBytes))
-    if err != nil {
-        return nil, errors.New("failed to read uploaded template excel")
-    }
-
-    sheetName, headerRowIdx, testServiceColIdx, err := findSampleTemplateSheetAndTestServiceColumn(f)
-    if err != nil {
-        return nil, err
-    }
-
-    const catalogSheet = "TestServiceCatalog"
-    sheetIdx, err := f.GetSheetIndex(catalogSheet)
+func (s *SubmissionService) GetSampleTemplateWithDropdownOptions(
+	testServiceIDs []uint,
+	options dto.SampleTemplateDropdownOptions,
+) (*bytes.Buffer, error) {
+	orderedServices, err := s.resolveOrderedTestServices(testServiceIDs)
 	if err != nil {
 		return nil, err
 	}
+	return GenerateSampleTemplateExcelWithDropdownOptions(orderedServices, options)
+}
+
+func (s *SubmissionService) ApplyTestServicesToUploadedTemplate(templateBytes []byte, testServiceIDs []uint) (*bytes.Buffer, error) {
+	if len(templateBytes) == 0 {
+		return nil, errors.New("uploaded template is empty")
+	}
+
+	template, err := removeUnusedSampleTemplateColumns(templateBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(testServiceIDs) == 0 {
+		return formatUploadedSampleTemplate(template.Bytes())
+	}
+
+	orderedServices, err := s.resolveOrderedTestServices(testServiceIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	return InjectTestServiceDropdownIntoTemplate(template.Bytes(), orderedServices)
+}
+
+func (s *SubmissionService) ApplyDropdownOptionsToUploadedTemplate(
+	templateBytes []byte,
+	testServiceIDs []uint,
+	options dto.SampleTemplateDropdownOptions,
+) (*bytes.Buffer, error) {
+	template, err := s.ApplyTestServicesToUploadedTemplate(templateBytes, testServiceIDs)
+	if err != nil {
+		return nil, err
+	}
+	return InjectSampleTemplateSystemDropdowns(template.Bytes(), options)
+}
+
+func removeUnusedSampleTemplateColumns(templateBytes []byte) (*bytes.Buffer, error) {
+	workbook, err := excelize.OpenReader(bytes.NewReader(templateBytes))
+	if err != nil {
+		return nil, errors.New("failed to read uploaded template excel")
+	}
+
+	changed := false
+	for _, sheet := range workbook.GetSheetList() {
+		rows, err := workbook.GetRows(sheet)
+		if err != nil {
+			return nil, err
+		}
+		headerMap, _, err := resolveSampleTemplateHeaderMap(rows)
+		if err != nil {
+			continue
+		}
+
+		columns := make([]int, 0, 4)
+		for _, aliases := range [][]string{
+			{"productiondate", "production date", "tanggalproduksi"},
+			{"expireddate", "expired date", "tanggalkedaluwarsa", "tanggalkadaluarsa"},
+			{"volume"},
+			{"locationtype", "location type", "jenis lokasi", "jenislokasi"},
+		} {
+			if column, ok := findHeaderIndex(headerMap, aliases); ok {
+				columns = append(columns, column)
+			}
+		}
+		if len(columns) == 0 {
+			continue
+		}
+		sort.Sort(sort.Reverse(sort.IntSlice(columns)))
+
+		for _, column := range columns {
+			columnName, err := excelize.ColumnNumberToName(column + 1)
+			if err != nil {
+				return nil, err
+			}
+			if err := workbook.RemoveCol(sheet, columnName); err != nil {
+				return nil, err
+			}
+		}
+		changed = true
+	}
+
+	if !changed {
+		return bytes.NewBuffer(templateBytes), nil
+	}
+
+	cleanedTemplate := new(bytes.Buffer)
+	if err := workbook.Write(cleanedTemplate); err != nil {
+		return nil, err
+	}
+	return cleanedTemplate, nil
+}
+
+func InjectTestServiceDropdownIntoTemplate(templateBytes []byte, testServices []models.TestService) (*bytes.Buffer, error) {
+	if len(templateBytes) == 0 {
+		return nil, errors.New("template bytes are empty")
+	}
+	if len(testServices) == 0 {
+		return bytes.NewBuffer(templateBytes), nil
+	}
+
+	f, err := excelize.OpenReader(bytes.NewReader(templateBytes))
+	if err != nil {
+		return nil, errors.New("failed to read uploaded template excel")
+	}
+
+	sheetName, headerRowIdx, testServiceColIdx, err := findSampleTemplateSheetAndTestServiceColumn(f)
+	if err != nil {
+		return nil, err
+	}
+
+	colName, err := excelize.ColumnNumberToName(testServiceColIdx + 1)
+	if err != nil {
+		return nil, err
+	}
+	if err := addSelectedTestServiceDropdown(f, sheetName, colName, headerRowIdx, testServices); err != nil {
+		return nil, err
+	}
+	rows, err := f.GetRows(sheetName)
+	if err != nil {
+		return nil, err
+	}
+	if err := formatSampleTemplateWorksheet(f, sheetName, headerRowIdx, rows[headerRowIdx], false); err != nil {
+		return nil, err
+	}
+
+	buf := new(bytes.Buffer)
+	if err := f.Write(buf); err != nil {
+		return nil, err
+	}
+	return buf, nil
+}
+
+const (
+	testServiceCatalogSheet = "TestServiceCatalog"
+	testServiceOptionsName  = "SIBVETSelectedTestServices"
+)
+
+func addSelectedTestServiceDropdown(
+	f *excelize.File,
+	sheetName, columnName string,
+	headerRowIdx int,
+	testServices []models.TestService,
+) error {
+	sheetIdx, err := f.GetSheetIndex(testServiceCatalogSheet)
+	if err != nil {
+		return err
+	}
 	if sheetIdx == -1 {
-		if _, err := f.NewSheet(catalogSheet); err != nil {
+		if _, err := f.NewSheet(testServiceCatalogSheet); err != nil {
+			return err
+		}
+	} else {
+		rows, err := f.GetRows(testServiceCatalogSheet)
+		if err != nil {
+			return err
+		}
+		for rowIndex, row := range rows {
+			for columnIndex := 1; columnIndex <= len(row); columnIndex++ {
+				cell, err := excelize.CoordinatesToCellName(columnIndex, rowIndex+1)
+				if err != nil {
+					return err
+				}
+				if err := f.SetCellValue(testServiceCatalogSheet, cell, ""); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	for cell, value := range map[string]string{
+		"A1": "test_service_id",
+		"B1": "test_name",
+		"C1": "display_label",
+	} {
+		if err := f.SetCellValue(testServiceCatalogSheet, cell, value); err != nil {
+			return err
+		}
+	}
+	for idx, service := range testServices {
+		row := idx + 2
+		if err := f.SetCellValue(testServiceCatalogSheet, fmt.Sprintf("A%d", row), service.ID); err != nil {
+			return err
+		}
+		if err := f.SetCellValue(testServiceCatalogSheet, fmt.Sprintf("B%d", row), service.TestName); err != nil {
+			return err
+		}
+		if err := f.SetCellValue(testServiceCatalogSheet, fmt.Sprintf("C%d", row), fmt.Sprintf("%d - %s", service.ID, service.TestName)); err != nil {
+			return err
+		}
+	}
+	if err := f.SetSheetVisible(testServiceCatalogSheet, false, true); err != nil {
+		return err
+	}
+
+	for _, definedName := range f.GetDefinedName() {
+		if definedName.Name != testServiceOptionsName {
+			continue
+		}
+		scope := definedName.Scope
+		if scope == "Workbook" {
+			scope = ""
+		}
+		if err := f.DeleteDefinedName(&excelize.DefinedName{Name: definedName.Name, Scope: scope}); err != nil {
+			return err
+		}
+	}
+	if err := f.SetDefinedName(&excelize.DefinedName{
+		Name:     testServiceOptionsName,
+		RefersTo: fmt.Sprintf("'%s'!$C$2:$C$%d", testServiceCatalogSheet, len(testServices)+1),
+	}); err != nil {
+		return err
+	}
+
+	startRow := headerRowIdx + 2
+	validationRange := fmt.Sprintf("%s%d:%s5000", columnName, startRow, columnName)
+	if err := removeOverlappingColumnValidations(f, sheetName, columnName, startRow, 5000); err != nil {
+		return err
+	}
+	dv := excelize.NewDataValidation(true)
+	dv.Sqref = validationRange
+	dv.SetSqrefDropList(testServiceOptionsName)
+	dv.SetInput("Jenis Uji", "Pilih jenis uji dari daftar yang tersedia.")
+	dv.SetError(excelize.DataValidationErrorStyleStop, "Jenis uji tidak valid", "Pilih jenis uji dari daftar yang tersedia.")
+	dv.ShowInputMessage = true
+	dv.ShowErrorMessage = true
+	return f.AddDataValidation(sheetName, dv)
+}
+
+func removeOverlappingColumnValidations(f *excelize.File, sheetName, columnName string, startRow, endRow int) error {
+	validations, err := f.GetDataValidations(sheetName)
+	if err != nil {
+		return err
+	}
+	columnNumber, err := excelize.ColumnNameToNumber(columnName)
+	if err != nil {
+		return err
+	}
+	for _, validation := range validations {
+		if !validationOverlapsColumn(validation.Sqref, columnNumber, startRow, endRow) {
+			continue
+		}
+		if err := f.DeleteDataValidation(sheetName, validation.Sqref); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validationOverlapsColumn(sqref string, columnNumber, startRow, endRow int) bool {
+	for _, cellRange := range strings.Fields(sqref) {
+		bounds := strings.SplitN(strings.ReplaceAll(cellRange, "$", ""), ":", 2)
+		if len(bounds) == 1 {
+			bounds = append(bounds, bounds[0])
+		}
+		startColumn, firstRow, err := excelize.CellNameToCoordinates(bounds[0])
+		if err != nil {
+			continue
+		}
+		endColumn, lastRow, err := excelize.CellNameToCoordinates(bounds[1])
+		if err != nil {
+			continue
+		}
+		if startColumn <= columnNumber && columnNumber <= endColumn &&
+			firstRow <= endRow && lastRow >= startRow {
+			return true
+		}
+	}
+	return false
+}
+
+func formatUploadedSampleTemplate(templateBytes []byte) (*bytes.Buffer, error) {
+	f, err := excelize.OpenReader(bytes.NewReader(templateBytes))
+	if err != nil {
+		return nil, errors.New("failed to read uploaded template excel")
+	}
+	formatted := false
+	for _, sheetName := range f.GetSheetList() {
+		rows, err := f.GetRows(sheetName)
+		if err != nil || len(rows) == 0 {
+			continue
+		}
+		_, headerRowIdx, err := resolveSampleTemplateHeaderMap(rows)
+		if err != nil {
+			continue
+		}
+		if err := formatSampleTemplateWorksheet(f, sheetName, headerRowIdx, rows[headerRowIdx], false); err != nil {
+			return nil, err
+		}
+		formatted = true
+		break
+	}
+	if !formatted {
+		return bytes.NewBuffer(templateBytes), nil
+	}
+	buffer := new(bytes.Buffer)
+	if err := f.Write(buffer); err != nil {
+		return nil, err
+	}
+	return buffer, nil
+}
+
+const sampleTemplateDataRowLimit = 1000
+
+func formatSampleTemplateWorksheet(f *excelize.File, sheetName string, headerRowIdx int, headers []string, formatExampleRow bool) error {
+	firstColumn, lastColumn := 0, 0
+	for index, header := range headers {
+		if strings.TrimSpace(header) == "" {
+			continue
+		}
+		if firstColumn == 0 {
+			firstColumn = index + 1
+		}
+		lastColumn = index + 1
+	}
+	if lastColumn == 0 {
+		return errors.New("sample template header row is empty")
+	}
+
+	// Tampilan tabel mengikuti acuan samples master: header abu-biru muda,
+	// teks hitam tebal, dan garis tipis hitam di seluruh sel.
+	thinBorders := []excelize.Border{
+		{Type: "left", Color: "000000", Style: 1},
+		{Type: "right", Color: "000000", Style: 1},
+		{Type: "top", Color: "000000", Style: 1},
+		{Type: "bottom", Color: "000000", Style: 1},
+	}
+	headerStyle, err := f.NewStyle(&excelize.Style{
+		Font:   &excelize.Font{Bold: true, Size: 11, Color: "000000"},
+		Fill:   excelize.Fill{Type: "pattern", Color: []string{"BEC7DC"}, Pattern: 1},
+		Border: thinBorders,
+	})
+	if err != nil {
+		return err
+	}
+
+	firstColumnName, err := excelize.ColumnNumberToName(firstColumn)
+	if err != nil {
+		return err
+	}
+	lastColumnName, err := excelize.ColumnNumberToName(lastColumn)
+	if err != nil {
+		return err
+	}
+	headerRow := headerRowIdx + 1
+	headerStartCell := fmt.Sprintf("%s%d", firstColumnName, headerRow)
+	headerEndCell := fmt.Sprintf("%s%d", lastColumnName, headerRow)
+	if err := f.SetCellStyle(sheetName, headerStartCell, headerEndCell, headerStyle); err != nil {
+		return err
+	}
+
+	for column := firstColumn; column <= lastColumn; column++ {
+		header := ""
+		if column-1 < len(headers) {
+			header = headers[column-1]
+		}
+		columnName, err := excelize.ColumnNumberToName(column)
+		if err != nil {
+			return err
+		}
+		if err := f.SetColWidth(sheetName, columnName, columnName, sampleTemplateColumnWidth(header)); err != nil {
+			return err
+		}
+	}
+	if err := f.SetPanes(sheetName, &excelize.Panes{
+		Freeze:      true,
+		YSplit:      headerRow,
+		TopLeftCell: fmt.Sprintf("%s%d", firstColumnName, headerRow+1),
+		ActivePane:  "bottomLeft",
+	}); err != nil {
+		return err
+	}
+
+	rows, err := f.GetRows(sheetName)
+	if err != nil {
+		return err
+	}
+	// Border tabel hanya diterapkan pada template yang kita buat sendiri, agar
+	// format kustom pada template unggahan pengguna tidak tertimpa.
+	if !formatExampleRow {
+		return nil
+	}
+	lastDataRow := sampleTemplateDataRowLimit
+	if len(rows) > lastDataRow {
+		lastDataRow = len(rows)
+	}
+	if lastDataRow <= headerRow {
+		return nil
+	}
+	bodyStyle, err := f.NewStyle(&excelize.Style{
+		Font:   &excelize.Font{Size: 11, Color: "000000"},
+		Border: thinBorders,
+	})
+	if err != nil {
+		return err
+	}
+	bodyStartCell := fmt.Sprintf("%s%d", firstColumnName, headerRow+1)
+	bodyEndCell := fmt.Sprintf("%s%d", lastColumnName, lastDataRow)
+	return f.SetCellStyle(sheetName, bodyStartCell, bodyEndCell, bodyStyle)
+}
+
+func sampleTemplateColumnWidth(header string) float64 {
+	switch normalizeHeader(header) {
+	case "kodesampel", "samplecodecust", "samplecodecustomer":
+		return 14
+	case "modelsampel", "samplemodel":
+		return 11.71
+	case "specimengroup":
+		return 17.57
+	case "specimen", "specimentype":
+		return 10.57
+	case "hewanspecies", "species":
+		return 18.71
+	case "pengawet", "preservative":
+		return 10.57
+	case "kemasan", "packaging":
+		return 10.14
+	case "volume":
+		return 14
+	case "jeniskelamin", "sex":
+		return 16.43
+	case "umur", "age":
+		return 5.86
+	case "unitumur", "unitage":
+		return 11.71
+	case "pemilikhewan", "owner":
+		return 19.57
+	case "jenisuji", "testtype", "testserviceid":
+		return 20
+	case "jenislokasi", "locationtype":
+		return 16.43
+	case "lokasisampel", "locationsmpl":
+		return 16.43
+	case "telahdivaksin", "isvaccinated":
+		return 17.57
+	case "totalsampel", "totalsample":
+		return 11.71
+	default:
+		width := float64(len([]rune(strings.TrimSpace(header))))*1.1 + 4
+		if width < 14 {
+			return 14
+		}
+		if width > 32 {
+			return 32
+		}
+		return width
+	}
+}
+
+func findSampleTemplateSheetAndTestServiceColumn(f *excelize.File) (string, int, int, error) {
+	jenisUjiAliases := []string{
+		"jenis uji", "jenisuji",
+		"testserviceid", "test service id",
+		"testserviceids", "test service ids",
+		"testtype", "test type", "tipepengujian",
+	}
+
+	for _, sheet := range f.GetSheetList() {
+		rows, err := f.GetRows(sheet)
+		if err != nil || len(rows) == 0 {
+			continue
+		}
+
+		headerMap, headerRowIdx, err := resolveSampleTemplateHeaderMap(rows)
+		if err != nil {
+			continue
+		}
+
+		colIdx, ok := findHeaderIndex(headerMap, jenisUjiAliases)
+		if !ok {
+			continue
+		}
+
+		return sheet, headerRowIdx, colIdx, nil
+	}
+
+	return "", 0, 0, errors.New("column 'Jenis Uji' not found in uploaded template")
+}
+
+const sampleDropdownCatalogSheet = "SampleDropdownCatalog"
+
+func InjectSampleTemplateSystemDropdowns(
+	templateBytes []byte,
+	options dto.SampleTemplateDropdownOptions,
+) (*bytes.Buffer, error) {
+	options, err := normalizeSampleTemplateDropdownOptions(options)
+	if err != nil {
+		return nil, err
+	}
+	if !hasSampleTemplateDropdownOptions(options) {
+		return bytes.NewBuffer(templateBytes), nil
+	}
+
+	f, err := excelize.OpenReader(bytes.NewReader(templateBytes))
+	if err != nil {
+		return nil, errors.New("failed to read sample template excel")
+	}
+	sheetName, headerRowIdx, _, err := findSampleTemplateSheetAndTestServiceColumn(f)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := f.GetRows(sheetName)
+	if err != nil {
+		return nil, err
+	}
+	headerMap := make(map[string]int, len(rows[headerRowIdx]))
+	for index, header := range rows[headerRowIdx] {
+		headerMap[normalizeHeader(header)] = index
+	}
+
+	catalogIndex, err := f.GetSheetIndex(sampleDropdownCatalogSheet)
+	if err != nil {
+		return nil, err
+	}
+	if catalogIndex == -1 {
+		if _, err := f.NewSheet(sampleDropdownCatalogSheet); err != nil {
+			return nil, err
+		}
+	} else {
+		catalogRows, err := f.GetRows(sampleDropdownCatalogSheet)
+		if err != nil {
+			return nil, err
+		}
+		for rowIndex, row := range catalogRows {
+			for columnIndex := range row {
+				cell, err := excelize.CoordinatesToCellName(columnIndex+1, rowIndex+1)
+				if err != nil {
+					return nil, err
+				}
+				if err := f.SetCellValue(sampleDropdownCatalogSheet, cell, ""); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+
+	for _, definedName := range f.GetDefinedName() {
+		if !strings.HasPrefix(definedName.Name, "SIBVETSample") &&
+			!strings.HasPrefix(definedName.Name, "SIBVETSpecimen") &&
+			!strings.HasPrefix(definedName.Name, "SIBVETAnimals") &&
+			!strings.HasPrefix(definedName.Name, "SIBVETPreservatives") &&
+			!strings.HasPrefix(definedName.Name, "SIBVETPackagings") &&
+			!strings.HasPrefix(definedName.Name, "SIBVETSexes") &&
+			!strings.HasPrefix(definedName.Name, "SIBVETUnitAges") &&
+			!strings.HasPrefix(definedName.Name, "SIBVETVaccinated") &&
+			!strings.HasPrefix(definedName.Name, "SIBVETLocationTypes") {
+			continue
+		}
+		scope := definedName.Scope
+		if scope == "Workbook" {
+			scope = ""
+		}
+		if err := f.DeleteDefinedName(&excelize.DefinedName{Name: definedName.Name, Scope: scope}); err != nil {
 			return nil, err
 		}
 	}
 
-    f.SetCellValue(catalogSheet, "A1", "test_service_id")
-    f.SetCellValue(catalogSheet, "B1", "test_name")
-    f.SetCellValue(catalogSheet, "C1", "display_label")
+	optionColumns := []struct {
+		header string
+		name   string
+		values []string
+	}{
+		{header: "sample_models", name: "SIBVETSampleModels", values: options.SampleModels},
+		{header: "specimen_groups", name: "SIBVETSpecimenGroups", values: options.SpecimenGroups},
+		{header: "preservatives", name: "SIBVETPreservatives", values: options.Preservatives},
+		{header: "packagings", name: "SIBVETPackagings", values: options.Packagings},
+		{header: "sexes", name: "SIBVETSexes", values: options.Sexes},
+		{header: "unit_ages", name: "SIBVETUnitAges", values: options.UnitAges},
+		{header: "vaccinated", name: "SIBVETVaccinated", values: options.Vaccinated},
+		{header: "location_types", name: "SIBVETLocationTypes", values: options.LocationTypes},
+	}
+	columnIndex := 1
+	for _, optionColumn := range optionColumns {
+		columnName, err := excelize.ColumnNumberToName(columnIndex)
+		if err != nil {
+			return nil, err
+		}
+		if err := writeSampleTemplateOptionColumn(f, columnName, optionColumn.header, optionColumn.name, optionColumn.values); err != nil {
+			return nil, err
+		}
+		columnIndex++
+	}
 
-    for idx, service := range testServices {
-        row := idx + 2
-        label := fmt.Sprintf("%d - %s", service.ID, service.TestName)
-        f.SetCellValue(catalogSheet, fmt.Sprintf("A%d", row), service.ID)
-        f.SetCellValue(catalogSheet, fmt.Sprintf("B%d", row), service.TestName)
-        f.SetCellValue(catalogSheet, fmt.Sprintf("C%d", row), label)
-    }
+	hasSpecimens := false
+	hasSpecies := false
+	for groupIndex, groupName := range options.SpecimenGroups {
+		specimens := options.SpecimensByGroup[groupName]
+		species := options.SpeciesByGroup[groupName]
+		hasSpecimens = hasSpecimens || len(specimens) > 0
+		hasSpecies = hasSpecies || len(species) > 0
 
-    if err := f.SetSheetVisible(catalogSheet, false, true); err != nil {
-        return nil, err
-    }
+		specimenColumn, err := excelize.ColumnNumberToName(columnIndex)
+		if err != nil {
+			return nil, err
+		}
+		specimenValues := specimens
+		if len(specimenValues) == 0 {
+			specimenValues = []string{""}
+		}
+		if err := writeSampleTemplateOptionColumn(
+			f,
+			specimenColumn,
+			fmt.Sprintf("specimens_%d", groupIndex+1),
+			fmt.Sprintf("SIBVETSpecimens%d", groupIndex+1),
+			specimenValues,
+		); err != nil {
+			return nil, err
+		}
+		columnIndex++
 
-	colName, err := excelize.ColumnNumberToName(testServiceColIdx + 1)
-    if err != nil {
-        return nil, err
-    }
-    startRow := headerRowIdx + 2
-    dvRange := fmt.Sprintf("%s%d:%s5000", colName, startRow, colName)
+		speciesColumn, err := excelize.ColumnNumberToName(columnIndex)
+		if err != nil {
+			return nil, err
+		}
+		speciesValues := species
+		if len(speciesValues) == 0 {
+			speciesValues = []string{""}
+		}
+		if err := writeSampleTemplateOptionColumn(
+			f,
+			speciesColumn,
+			fmt.Sprintf("species_%d", groupIndex+1),
+			fmt.Sprintf("SIBVETAnimals%d", groupIndex+1),
+			speciesValues,
+		); err != nil {
+			return nil, err
+		}
+		columnIndex++
+	}
+	if err := f.SetSheetVisible(sampleDropdownCatalogSheet, false, true); err != nil {
+		return nil, err
+	}
 
-    dv := excelize.NewDataValidation(true)
-    dv.Sqref = dvRange
-    dv.SetSqrefDropList(fmt.Sprintf("'%s'!$C$2:$C$%d", catalogSheet, len(testServices)+1))
+	directDropdowns := []struct {
+		aliases []string
+		name    string
+		title   string
+	}{
+		{aliases: []string{"modelsampel", "samplemodel"}, name: "SIBVETSampleModels", title: "Model Sampel"},
+		{aliases: []string{"specimengroup", "kelompokspesimen"}, name: "SIBVETSpecimenGroups", title: "Specimen Group"},
+		{aliases: []string{"preservative", "pengawet"}, name: "SIBVETPreservatives", title: "Pengawet"},
+		{aliases: []string{"packaging", "kemasan"}, name: "SIBVETPackagings", title: "Kemasan"},
+		{aliases: []string{"sex", "jeniskelamin"}, name: "SIBVETSexes", title: "Jenis Kelamin"},
+		{aliases: []string{"unitage", "unitumur", "satuanumur"}, name: "SIBVETUnitAges", title: "Unit Umur"},
+		{aliases: []string{"isvaccinated", "telahdivaksin", "vaksinasi"}, name: "SIBVETVaccinated", title: "Telah Divaksin"},
+		{aliases: []string{"locationtype", "jenislokasi"}, name: "SIBVETLocationTypes", title: "Jenis Lokasi"},
+	}
+	availableDropdowns := map[string]bool{
+		"SIBVETSampleModels":   len(options.SampleModels) > 0,
+		"SIBVETSpecimenGroups": len(options.SpecimenGroups) > 0,
+		"SIBVETPreservatives":  len(options.Preservatives) > 0,
+		"SIBVETPackagings":     len(options.Packagings) > 0,
+		"SIBVETSexes":          len(options.Sexes) > 0,
+		"SIBVETUnitAges":       len(options.UnitAges) > 0,
+		"SIBVETVaccinated":     len(options.Vaccinated) > 0,
+		"SIBVETLocationTypes":  len(options.LocationTypes) > 0,
+	}
+	for _, dropdown := range directDropdowns {
+		if !availableDropdowns[dropdown.name] {
+			continue
+		}
+		if _, ok := findHeaderIndex(headerMap, dropdown.aliases); !ok {
+			continue
+		}
+		if err := addSampleTemplateDropdownValidation(f, sheetName, headerRowIdx, headerMap, dropdown.aliases, dropdown.name, dropdown.title); err != nil {
+			return nil, err
+		}
+	}
 
-    if err := f.AddDataValidation(sheetName, dv); err != nil {
-        return nil, err
-    }
+	specimenGroupColumn, hasSpecimenGroupColumn := findHeaderIndex(headerMap, []string{"specimengroup", "kelompokspesimen"})
+	if hasSpecimens && len(options.SpecimenGroups) > 0 && hasSpecimenGroupColumn {
+		groupColumnName, err := excelize.ColumnNumberToName(specimenGroupColumn + 1)
+		if err != nil {
+			return nil, err
+		}
+		formula := fmt.Sprintf(`=INDIRECT(CONCATENATE("SIBVETSpecimens",MATCH($%s%d,SIBVETSpecimenGroups,0)))`, groupColumnName, headerRowIdx+2)
+		if err := addSampleTemplateDropdownValidation(f, sheetName, headerRowIdx, headerMap, []string{"specimen", "specimentype"}, formula, "Specimen"); err != nil {
+			return nil, err
+		}
+	}
+	if hasSpecies && len(options.SpecimenGroups) > 0 && hasSpecimenGroupColumn {
+		groupColumnName, err := excelize.ColumnNumberToName(specimenGroupColumn + 1)
+		if err != nil {
+			return nil, err
+		}
+		formula := fmt.Sprintf(`=INDIRECT(CONCATENATE("SIBVETAnimals",MATCH($%s%d,SIBVETSpecimenGroups,0)))`, groupColumnName, headerRowIdx+2)
+		if err := addSampleTemplateDropdownValidation(f, sheetName, headerRowIdx, headerMap, []string{"species", "hewanspecies"}, formula, "Hewan / Species"); err != nil {
+			return nil, err
+		}
+	}
 
-    buf := new(bytes.Buffer)
-    if err := f.Write(buf); err != nil {
-        return nil, err
-    }
-    return buf, nil
+	for _, aliases := range [][]string{
+		{"samplecodecust", "samplecodecustomer", "samplecode", "kodesampel"},
+		{"age", "umur"},
+		{"owner", "pemilikhewan", "pemilik"},
+		{"totalsample", "totalsampel", "jumlahsampel"},
+		// Lokasi Sampel sengaja dibiarkan bebas diketik, tanpa dropdown.
+		{"locationsmpl", "lokasisampel", "lokasipengambilan"},
+	} {
+		columnIndex, ok := findHeaderIndex(headerMap, aliases)
+		if !ok {
+			continue
+		}
+		columnName, err := excelize.ColumnNumberToName(columnIndex + 1)
+		if err != nil {
+			return nil, err
+		}
+		if err := removeOverlappingColumnValidations(f, sheetName, columnName, headerRowIdx+2, 5000); err != nil {
+			return nil, err
+		}
+	}
+
+	buf := new(bytes.Buffer)
+	if err := f.Write(buf); err != nil {
+		return nil, err
+	}
+	return buf, nil
 }
 
-func findSampleTemplateSheetAndTestServiceColumn(f *excelize.File) (string, int, int, error) {
-    jenisUjiAliases := []string{
-        "jenis uji", "jenisuji",
-        "testserviceid", "test service id",
-        "testserviceids", "test service ids",
-        "testtype", "test type", "tipepengujian",
-    }
+func normalizeSampleTemplateDropdownOptions(options dto.SampleTemplateDropdownOptions) (dto.SampleTemplateDropdownOptions, error) {
+	totalOptions := 0
+	normalize := func(field string, values []string) ([]string, error) {
+		unique := make([]string, 0, len(values))
+		seen := make(map[string]struct{}, len(values))
+		for _, raw := range values {
+			value := strings.TrimSpace(raw)
+			if value == "" {
+				continue
+			}
+			if len([]rune(value)) > 512 {
+				return nil, fmt.Errorf("%s dropdown option exceeds 512 characters", field)
+			}
+			if _, exists := seen[value]; exists {
+				continue
+			}
+			seen[value] = struct{}{}
+			unique = append(unique, value)
+			totalOptions++
+			if totalOptions > 20000 {
+				return nil, errors.New("too many sample template dropdown options")
+			}
+		}
+		return unique, nil
+	}
 
-    for _, sheet := range f.GetSheetList() {
-        rows, err := f.GetRows(sheet)
-        if err != nil || len(rows) == 0 {
-            continue
-        }
+	var err error
+	if options.SampleModels, err = normalize("sample_models", options.SampleModels); err != nil {
+		return dto.SampleTemplateDropdownOptions{}, err
+	}
+	if options.SpecimenGroups, err = normalize("specimen_groups", options.SpecimenGroups); err != nil {
+		return dto.SampleTemplateDropdownOptions{}, err
+	}
+	if options.Preservatives, err = normalize("preservatives", options.Preservatives); err != nil {
+		return dto.SampleTemplateDropdownOptions{}, err
+	}
+	if options.Packagings, err = normalize("packagings", options.Packagings); err != nil {
+		return dto.SampleTemplateDropdownOptions{}, err
+	}
+	if options.Sexes, err = normalize("sexes", options.Sexes); err != nil {
+		return dto.SampleTemplateDropdownOptions{}, err
+	}
+	if options.UnitAges, err = normalize("unit_ages", options.UnitAges); err != nil {
+		return dto.SampleTemplateDropdownOptions{}, err
+	}
+	if options.Vaccinated, err = normalize("vaccinated", options.Vaccinated); err != nil {
+		return dto.SampleTemplateDropdownOptions{}, err
+	}
+	if options.LocationTypes, err = normalize("location_types", options.LocationTypes); err != nil {
+		return dto.SampleTemplateDropdownOptions{}, err
+	}
+	if options.SampleLocations, err = normalize("sample_locations", options.SampleLocations); err != nil {
+		return dto.SampleTemplateDropdownOptions{}, err
+	}
+	options.SpecimensByGroup, err = normalizeGroupedTemplateOptions("specimens_by_group", options.SpecimensByGroup, normalize)
+	if err != nil {
+		return dto.SampleTemplateDropdownOptions{}, err
+	}
+	options.SpeciesByGroup, err = normalizeGroupedTemplateOptions("species_by_group", options.SpeciesByGroup, normalize)
+	if err != nil {
+		return dto.SampleTemplateDropdownOptions{}, err
+	}
+	return options, nil
+}
 
-        headerMap, headerRowIdx, err := resolveSampleTemplateHeaderMap(rows)
-        if err != nil {
-            continue
-        }
+func normalizeGroupedTemplateOptions(
+	field string,
+	values map[string][]string,
+	normalize func(string, []string) ([]string, error),
+) (map[string][]string, error) {
+	normalized := make(map[string][]string, len(values))
+	for group, options := range values {
+		group = strings.TrimSpace(group)
+		if group == "" {
+			return nil, fmt.Errorf("%s group name cannot be empty", field)
+		}
+		groupOptions, err := normalize(field+"."+group, options)
+		if err != nil {
+			return nil, err
+		}
+		normalized[group] = groupOptions
+	}
+	return normalized, nil
+}
 
-        colIdx, ok := findHeaderIndex(headerMap, jenisUjiAliases)
-        if !ok {
-            continue
-        }
+func hasSampleTemplateDropdownOptions(options dto.SampleTemplateDropdownOptions) bool {
+	return len(options.SampleModels)+len(options.SpecimenGroups)+len(options.Preservatives)+
+		len(options.Packagings)+len(options.Sexes)+len(options.UnitAges)+len(options.Vaccinated)+
+		len(options.LocationTypes)+len(options.SpecimensByGroup)+len(options.SpeciesByGroup) > 0
+}
 
-        return sheet, headerRowIdx, colIdx, nil
-    }
+func writeSampleTemplateOptionColumn(
+	f *excelize.File,
+	columnName, header, definedName string,
+	values []string,
+) error {
+	if err := f.SetCellValue(sampleDropdownCatalogSheet, columnName+"1", header); err != nil {
+		return err
+	}
+	if len(values) == 0 {
+		return nil
+	}
+	for index, value := range values {
+		cell := fmt.Sprintf("%s%d", columnName, index+2)
+		if err := f.SetCellValue(sampleDropdownCatalogSheet, cell, value); err != nil {
+			return err
+		}
+	}
+	endRow := len(values) + 1
+	refersTo := fmt.Sprintf("'%s'!$%s$2:$%s$%d", sampleDropdownCatalogSheet, columnName, columnName, endRow)
+	return setSampleTemplateDefinedName(f, definedName, refersTo)
+}
 
-    return "", 0, 0, errors.New("column 'Jenis Uji' not found in uploaded template")
+func setSampleTemplateDefinedName(f *excelize.File, name, refersTo string) error {
+	for _, definedName := range f.GetDefinedName() {
+		if definedName.Name != name {
+			continue
+		}
+		scope := definedName.Scope
+		if scope == "Workbook" {
+			scope = ""
+		}
+		if err := f.DeleteDefinedName(&excelize.DefinedName{Name: name, Scope: scope}); err != nil {
+			return err
+		}
+	}
+	return f.SetDefinedName(&excelize.DefinedName{Name: name, RefersTo: refersTo})
+}
+
+func addSampleTemplateDropdownValidation(
+	f *excelize.File,
+	sheetName string,
+	headerRowIdx int,
+	headerMap map[string]int,
+	aliases []string,
+	formula, title string,
+) error {
+	columnIndex, ok := findHeaderIndex(headerMap, aliases)
+	if !ok {
+		return nil
+	}
+	columnName, err := excelize.ColumnNumberToName(columnIndex + 1)
+	if err != nil {
+		return err
+	}
+	startRow := headerRowIdx + 2
+	if err := removeOverlappingColumnValidations(f, sheetName, columnName, startRow, 5000); err != nil {
+		return err
+	}
+	validation := excelize.NewDataValidation(true)
+	validation.Sqref = fmt.Sprintf("%s%d:%s5000", columnName, startRow, columnName)
+	if strings.HasPrefix(formula, "=") {
+		if err := validation.SetDropList([]string{formula}); err != nil {
+			return err
+		}
+	} else {
+		validation.SetSqrefDropList(formula)
+	}
+	validation.SetInput(title, "Pilih nilai dari daftar yang tersedia.")
+	validation.SetError(excelize.DataValidationErrorStyleStop, "Pilihan tidak valid", "Pilih nilai dari daftar yang tersedia.")
+	validation.ShowInputMessage = true
+	validation.ShowErrorMessage = true
+	return f.AddDataValidation(sheetName, validation)
 }
 
 func (s *SubmissionService) GetUploadedSampleTemplate() (*models.SubmissionSampleTemplate, error) {
@@ -310,7 +1105,7 @@ func CreateSubmissionWithSamplesAndTests(userID uint, req dto.SubmissionRequest)
 			return err
 		}
 
-		return nil
+		return repositories.DeleteSubmissionDraftTx(tx, userID)
 	})
 	if err != nil {
 		return 0, err
@@ -407,7 +1202,7 @@ func UpdateSubmissionWithSamplesAndTests(
 		submission.PurposeOfTest = req.PurposeOfTest
 		submission.SampleTaker = req.SampleTaker
 		submission.Notes = req.Notes
-		submission.SamplesCount = len(req.Samples)
+		submission.SamplesCount = totalSampleQuantity(req.Samples)
 
 		if err := repositories.SaveSubmissionTx(tx, &submission); err != nil {
 			return err
@@ -435,23 +1230,40 @@ func UpdateSubmissionWithSamplesAndTests(
 
 func buildSubmission(userID uint, req dto.SubmissionRequest) models.Submission {
 	return models.Submission{
-		UserID:        userID,
-		TypeService:   req.TypeService,
-		PurposeOfTest: req.PurposeOfTest,
-		DateOfSend: parseDateOrNil(req.DateOfSend),
-		DateOfReceive: parseDateOrNil(req.DateOfReceive),
-		SampleTaker:   req.SampleTaker,
-		IDIsikhnas:    req.IDIsikhnas,
+		UserID:            userID,
+		TypeService:       req.TypeService,
+		PurposeOfTest:     req.PurposeOfTest,
+		DateOfSend:        parseDateOrNil(req.DateOfSend),
+		DateOfReceive:     parseDateOrNil(req.DateOfReceive),
+		SampleTaker:       req.SampleTaker,
+		IDIsikhnas:        req.IDIsikhnas,
 		DiagnosisRequired: req.DiagnosisRequired,
-		AgendaNo: req.AgendaNo,
-		CustLetterNo: req.CustLetterNo,
-		CourierName:   req.CourierName,
-		CourierContact: req.CourierContact,
-		SamplesCount:  len(req.Samples),
-		Notes:         req.Notes,
-		ProcessStatus: "pending_verification",
-		AttachmentDoc: req.AttachmentDoc,
+		AgendaNo:          req.AgendaNo,
+		CustLetterNo:      req.CustLetterNo,
+		CourierName:       req.CourierName,
+		CourierContact:    req.CourierContact,
+		SamplesCount:      totalSampleQuantity(req.Samples),
+		Notes:             req.Notes,
+		ProcessStatus:     "pending_verification",
+		AttachmentDoc:     req.AttachmentDoc,
 	}
+}
+
+// totalSampleQuantity menghitung jumlah sampel dari total_sample tiap baris.
+// Nilai kosong/0 dianggap 1 agar konsisten dengan form customer.
+func totalSampleQuantity(samples []dto.SampleInput) int {
+	total := int64(0)
+	for _, sample := range samples {
+		total += normalizeTotalSample(sample.TotalSample)
+	}
+	return int(total)
+}
+
+func normalizeTotalSample(quantity int64) int64 {
+	if quantity <= 0 {
+		return 1
+	}
+	return quantity
 }
 
 func createSamplesAndTestsTx(tx *gorm.DB, submissionID uint, samples []dto.SampleInput) error {
@@ -483,11 +1295,11 @@ func createSamplesAndTestsTx(tx *gorm.DB, submissionID uint, samples []dto.Sampl
 			Owner:          sampleReq.Owner,
 			TestType:       sampleReq.TestType,
 			LocationType:   sampleReq.LocationType,
-			LocationSmpl: sampleReq.LocationSmpl,
+			LocationSmpl:   sampleReq.LocationSmpl,
 			Volume:         sampleReq.Volume,
 			Condition:      sampleReq.Condition,
 			IsVaccinated:   sampleReq.IsVaccinated,
-			TotalSample:    int64(sampleReq.TotalSample),
+			TotalSample:    normalizeTotalSample(sampleReq.TotalSample),
 		}
 
 		if err := repositories.CreateSampleTx(tx, &sample); err != nil {
@@ -694,7 +1506,6 @@ func ExportSubmissionsExcel(
 	// =========================
 	// SHEET 3: SAMPLES
 	// =========================
-	
 
 	f.NewSheet("Samples")
 	sampleHeaders := []string{
@@ -809,9 +1620,18 @@ func GenerateSampleTemplateExcel() (*bytes.Buffer, error) {
 }
 
 func GenerateSampleTemplateExcelWithTestServices(testServices []models.TestService) (*bytes.Buffer, error) {
+	return GenerateSampleTemplateExcelWithDropdownOptions(testServices, dto.SampleTemplateDropdownOptions{})
+}
+
+func GenerateSampleTemplateExcelWithDropdownOptions(
+	testServices []models.TestService,
+	options dto.SampleTemplateDropdownOptions,
+) (*bytes.Buffer, error) {
 	f := excelize.NewFile()
 	sheet := "SampleTemplate"
-	f.SetSheetName("Sheet1", sheet)
+	if err := f.SetSheetName("Sheet1", sheet); err != nil {
+		return nil, err
+	}
 
 	headers := []string{
 		"Kode Sampel",
@@ -821,13 +1641,11 @@ func GenerateSampleTemplateExcelWithTestServices(testServices []models.TestServi
 		"Hewan / Species",
 		"Pengawet",
 		"Kemasan",
-		"Volume",
 		"Jenis Kelamin",
 		"Umur",
 		"Unit Umur",
 		"Pemilik Hewan",
 		"Jenis Uji",
-		"Jenis Lokasi",
 		"Lokasi Sampel",
 		"Telah Divaksin",
 		"Total Sampel",
@@ -835,87 +1653,73 @@ func GenerateSampleTemplateExcelWithTestServices(testServices []models.TestServi
 
 	for idx, h := range headers {
 		col, _ := excelize.ColumnNumberToName(idx + 1)
-		f.SetCellValue(sheet, col+"1", h)
+		if err := f.SetCellValue(sheet, col+"1", h); err != nil {
+			return nil, err
+		}
 	}
 
+	example := []interface{}{
+		"SAMPLE-001",
+		"Serum",
+		"Darah",
+		"Serum",
+		"Ayam",
+		"None",
+		"Tabung",
+		"Jantan",
+		1,
+		"hari",
+		"PT Maju Ternak",
+		"",
+		"Kandang 1",
+		"Ya",
+		1,
+	}
+	if len(options.SampleModels) > 0 {
+		example[1] = options.SampleModels[0]
+	}
+	if len(options.SpecimenGroups) > 0 {
+		group := options.SpecimenGroups[0]
+		example[2] = group
+		if specimens := options.SpecimensByGroup[group]; len(specimens) > 0 {
+			example[3] = specimens[0]
+		}
+		if species := options.SpeciesByGroup[group]; len(species) > 0 {
+			example[4] = species[0]
+		}
+	}
+	if len(options.Preservatives) > 0 {
+		example[5] = options.Preservatives[0]
+	}
+	if len(options.Packagings) > 0 {
+		example[6] = options.Packagings[0]
+	}
+	if len(options.Sexes) > 0 {
+		example[7] = options.Sexes[0]
+	}
+	if len(options.UnitAges) > 0 {
+		example[9] = options.UnitAges[0]
+	}
+	if len(options.SampleLocations) > 0 {
+		example[12] = options.SampleLocations[0]
+	}
+	if len(options.Vaccinated) > 0 {
+		example[13] = options.Vaccinated[0]
+	}
 	if len(testServices) > 0 {
-		catalogSheet := "TestServiceCatalog"
-		if _, err := f.NewSheet(catalogSheet); err != nil {
+		if err := addSelectedTestServiceDropdown(f, sheet, "L", 0, testServices); err != nil {
 			return nil, err
 		}
-
-		f.SetCellValue(catalogSheet, "A1", "test_service_id")
-		f.SetCellValue(catalogSheet, "B1", "test_name")
-		f.SetCellValue(catalogSheet, "C1", "display_label")
-
-		for idx, service := range testServices {
-			row := idx + 2
-			label := fmt.Sprintf("%d - %s", service.ID, service.TestName)
-			f.SetCellValue(catalogSheet, fmt.Sprintf("A%d", row), service.ID)
-			f.SetCellValue(catalogSheet, fmt.Sprintf("B%d", row), service.TestName)
-			f.SetCellValue(catalogSheet, fmt.Sprintf("C%d", row), label)
-		}
-
-		if err := f.SetSheetVisible(catalogSheet, false, true); err != nil {
+		example[11] = fmt.Sprintf("%d - %s", testServices[0].ID, testServices[0].TestName)
+	}
+	for idx, value := range example {
+		col, _ := excelize.ColumnNumberToName(idx + 1)
+		if err := f.SetCellValue(sheet, col+"2", value); err != nil {
 			return nil, err
 		}
-
-		dv := excelize.NewDataValidation(true)
-		dv.Sqref = "M2:M5000"
-		dv.SetSqrefDropList(fmt.Sprintf("%s!$C$2:$C$%d", catalogSheet, len(testServices)+1))
-		if err := f.AddDataValidation(sheet, dv); err != nil {
-			return nil, err
-		}
-
-		if len(testServices) > 0 {
-			first := testServices[0]
-			example := []interface{}{
-				"SAMPLE-001",
-				"Serum",
-				"Darah",
-				"Serum",
-				"Ayam",
-				"BATCH-2026-01",
-				"None",
-				"5 ml",
-				"Jantan",
-				1,
-				"hari",
-				"PT Maju Ternak",
-				fmt.Sprintf("%d - %s", first.ID, first.TestName),
-				"ya",
-				1,
-			}
-
-			for idx, value := range example {
-				col, _ := excelize.ColumnNumberToName(idx + 1)
-				f.SetCellValue(sheet, col+"2", value)
-			}
-		}
-	} else {
-		// Example row for quicker onboarding in customer side.
-		example := []interface{}{
-			"SAMPLE-001",
-			"Serum",
-			"Darah",
-			"Serum",
-			"Ayam",
-			"BATCH-2026-01",
-			"None",
-			"5 ml",
-			"Jantan",
-			1,
-			"hari",
-			"PT Maju Ternak",
-			"1",
-			"ya",
-			1,
-		}
-
-		for idx, value := range example {
-			col, _ := excelize.ColumnNumberToName(idx + 1)
-			f.SetCellValue(sheet, col+"2", value)
-		}
+	}
+	if err := formatSampleTemplateWorksheet(f, sheet, 0, headers, true); err != nil {
+		return nil, err
 	}
 
 	buf := new(bytes.Buffer)
@@ -923,7 +1727,7 @@ func GenerateSampleTemplateExcelWithTestServices(testServices []models.TestServi
 		return nil, err
 	}
 
-	return buf, nil
+	return InjectSampleTemplateSystemDropdowns(buf.Bytes(), options)
 }
 
 func ParseSamplesFromTemplateExcel(file io.Reader) ([]dto.SampleInput, error) {
@@ -974,7 +1778,7 @@ func ParseSamplesFromTemplateExcel(file io.Reader) ([]dto.SampleInput, error) {
 			Owner:          getCellValueByHeader(row, headerMap, []string{"owner", "pemilik", "pemilikihewan"}),
 			TestType:       getCellValueByHeader(row, headerMap, []string{"testtype", "test type", "jenis uji", "jenisuji", "tipepengujian"}),
 			LocationType:   getCellValueByHeader(row, headerMap, []string{"locationtype", "location type", "jenis lokasi"}),
-			LocationSmpl: getCellValueByHeader(row, headerMap, []string{"locationsmpl", "lokasi sampel"}),
+			LocationSmpl:   getCellValueByHeader(row, headerMap, []string{"locationsmpl", "lokasi sampel"}),
 			IsVaccinated:   getCellValueByHeader(row, headerMap, []string{"isvaccinated", "is vaccinated", "telah divaksin", "vaksinasi"}),
 			Volume:         getCellValueByHeader(row, headerMap, []string{"volume"}),
 			Condition:      getCellValueByHeader(row, headerMap, []string{"condition", "kondisi"}),

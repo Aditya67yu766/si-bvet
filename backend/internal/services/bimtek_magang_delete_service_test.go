@@ -1,6 +1,7 @@
 package services_test
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -59,8 +60,15 @@ func TestReauthenticateBimtekMagangDeletion(t *testing.T) {
 		{name: "customer role", role: "customer", pass: "unique-admin-password"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if err := services.ReauthenticateBimtekMagangDeletion(admin.ID, test.role, test.pass); err == nil {
+			err := services.ReauthenticateBimtekMagangDeletion(admin.ID, test.role, test.pass)
+			if err == nil {
 				t.Fatal("expected reauthentication to be rejected")
+			}
+			if test.name == "wrong password" && !errors.Is(err, services.ErrAdminReauthenticationFailed) {
+				t.Fatalf("expected wrong password error, got %v", err)
+			}
+			if test.name != "wrong password" && !errors.Is(err, services.ErrAdminReauthenticationUnavailable) {
+				t.Fatalf("expected invalid admin session error, got %v", err)
 			}
 		})
 	}

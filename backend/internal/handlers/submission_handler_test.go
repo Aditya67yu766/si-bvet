@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"time"
 
 	"si-bvet/internal/dto"
 	"si-bvet/internal/handlers"
@@ -18,6 +19,7 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 	"github.com/xuri/excelize/v2"
+	"gorm.io/gorm"
 )
 
 type MockSubmissionService struct {
@@ -77,6 +79,25 @@ type MockSubmissionService struct {
 	getByIDForUserUserID uint
 	getByIDForUserResult models.Submission
 	getByIDForUserErr    error
+
+	getDraftUserID uint
+	getDraftResult models.SubmissionDraft
+	getDraftErr    error
+
+	saveDraftUserID  uint
+	saveDraftPayload string
+	saveDraftResult  models.SubmissionDraft
+	saveDraftErr     error
+
+	deleteDraftUserID uint
+	deleteDraftErr    error
+
+	applyTemplateCalled     bool
+	applyTemplateIDs        []uint
+	templateServiceIDs      []uint
+	templateDropdownIDs     []uint
+	templateDropdownOptions dto.SampleTemplateDropdownOptions
+	applyDropdownCalled     bool
 }
 
 var _ services.SubmissionServiceInterface = (*MockSubmissionService)(nil)
@@ -91,12 +112,18 @@ func (m *MockSubmissionService) Create(userID uint, req dto.SubmissionRequest) (
 
 	// build minimal submission object to return
 	samples := make([]models.Sample, 0, len(req.Samples))
+	samplesCount := 0
 	for i, s := range req.Samples {
+		qty := int(s.TotalSample)
+		if qty <= 0 {
+			qty = 1
+		}
+		samplesCount += qty
 		sampleModel := models.Sample{
 			ID:             uint(i + 1),
 			SampleCodeCust: s.SampleCodeCust,
 			SampleModel:    s.SampleModel,
-			TotalSample:    int64(s.TotalSample),
+			TotalSample:    int64(qty),
 		}
 
 		// attach test requests minimal
@@ -116,7 +143,7 @@ func (m *MockSubmissionService) Create(userID uint, req dto.SubmissionRequest) (
 		PurposeOfTest: req.PurposeOfTest,
 		SampleTaker:   req.SampleTaker,
 		Notes:         req.Notes,
-		SamplesCount:  len(req.Samples),
+		SamplesCount:  samplesCount,
 		Samples:       samples,
 	}
 
@@ -147,6 +174,25 @@ func (m *MockSubmissionService) GetSubmissionByIDForUser(submissionID uint, user
 	m.getByIDForUserID = submissionID
 	m.getByIDForUserUserID = userID
 	return m.getByIDForUserResult, m.getByIDForUserErr
+}
+
+func (m *MockSubmissionService) GetDraft(userID uint) (models.SubmissionDraft, error) {
+	m.getDraftUserID = userID
+	return m.getDraftResult, m.getDraftErr
+}
+
+func (m *MockSubmissionService) SaveDraft(userID uint, payload string) (models.SubmissionDraft, error) {
+	m.saveDraftUserID = userID
+	m.saveDraftPayload = payload
+	if m.saveDraftResult.UpdatedAt.IsZero() {
+		m.saveDraftResult.UpdatedAt = time.Now()
+	}
+	return m.saveDraftResult, m.saveDraftErr
+}
+
+func (m *MockSubmissionService) DeleteDraft(userID uint) error {
+	m.deleteDraftUserID = userID
+	return m.deleteDraftErr
 }
 
 func (m *MockSubmissionService) GetAll() ([]models.Submission, error) {
@@ -188,10 +234,26 @@ func (m *MockSubmissionService) GetSampleTemplate() (*bytes.Buffer, error) {
 }
 
 func (m *MockSubmissionService) GetSampleTemplateWithTestServices(testServiceIDs []uint) (*bytes.Buffer, error) {
+	m.templateServiceIDs = testServiceIDs
+	return bytes.NewBufferString("template"), nil
+}
+
+func (m *MockSubmissionService) GetSampleTemplateWithDropdownOptions(testServiceIDs []uint, options dto.SampleTemplateDropdownOptions) (*bytes.Buffer, error) {
+	m.templateDropdownIDs = testServiceIDs
+	m.templateDropdownOptions = options
 	return bytes.NewBufferString("template"), nil
 }
 
 func (m *MockSubmissionService) ApplyTestServicesToUploadedTemplate(templateBytes []byte, testServiceIDs []uint) (*bytes.Buffer, error) {
+	m.applyTemplateCalled = true
+	m.applyTemplateIDs = testServiceIDs
+	return bytes.NewBuffer(templateBytes), nil
+}
+
+func (m *MockSubmissionService) ApplyDropdownOptionsToUploadedTemplate(templateBytes []byte, testServiceIDs []uint, options dto.SampleTemplateDropdownOptions) (*bytes.Buffer, error) {
+	m.applyDropdownCalled = true
+	m.applyTemplateIDs = testServiceIDs
+	m.templateDropdownOptions = options
 	return bytes.NewBuffer(templateBytes), nil
 }
 
@@ -276,6 +338,10 @@ func (m *MockTemplateStorage) DeleteBimtekMagangFiles(ctx context.Context, locat
 	return 0, nil
 }
 
+func (m *MockTemplateStorage) DeleteSubmissionFiles(ctx context.Context, locations []string) (int, error) {
+	return 0, nil
+}
+
 func withUserID(userID uint) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Set("user_id", userID)
@@ -284,6 +350,69 @@ func withUserID(userID uint) gin.HandlerFunc {
 }
 
 var _ = ginkgo.Describe("SubmissionHandler", func() {
+	ginkgo.Describe("SubmissionDraft", func() {
+		var (
+			router      *gin.Engine
+			mockService *MockSubmissionService
+			handler     *handlers.SubmissionHandler
+		)
+
+		ginkgo.BeforeEach(func() {
+			gin.SetMode(gin.TestMode)
+			router = gin.New()
+			mockService = &MockSubmissionService{}
+			handler = handlers.NewSubmissionHandler(mockService)
+		})
+
+		ginkgo.It("returns an empty draft when the customer has not saved one", func() {
+			mockService.getDraftErr = gorm.ErrRecordNotFound
+			router.GET("/submissions/draft", withUserID(42), handler.GetSubmissionDraft)
+			recorder := httptest.NewRecorder()
+
+			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/submissions/draft", nil))
+
+			gomega.Expect(recorder.Code).To(gomega.Equal(http.StatusOK))
+			gomega.Expect(recorder.Body.String()).To(gomega.ContainSubstring(`"data":null`))
+			gomega.Expect(mockService.getDraftUserID).To(gomega.Equal(uint(42)))
+		})
+
+		ginkgo.It("stores a JSON object draft for the authenticated customer", func() {
+			payload := `{"step":2,"step1":{},"samples":[],"step3":{}}`
+			router.PUT("/submissions/draft", withUserID(42), handler.SaveSubmissionDraft)
+			request := httptest.NewRequest(http.MethodPut, "/submissions/draft", bytes.NewBufferString(`{"payload":`+payload+`}`))
+			request.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+
+			router.ServeHTTP(recorder, request)
+
+			gomega.Expect(recorder.Code).To(gomega.Equal(http.StatusOK))
+			gomega.Expect(mockService.saveDraftUserID).To(gomega.Equal(uint(42)))
+			gomega.Expect(mockService.saveDraftPayload).To(gomega.Equal(payload))
+		})
+
+		ginkgo.It("rejects a draft payload that is not a JSON object", func() {
+			router.PUT("/submissions/draft", withUserID(42), handler.SaveSubmissionDraft)
+			request := httptest.NewRequest(http.MethodPut, "/submissions/draft", bytes.NewBufferString(`{"payload":[]}`))
+			request.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+
+			router.ServeHTTP(recorder, request)
+
+			gomega.Expect(recorder.Code).To(gomega.Equal(http.StatusBadRequest))
+			gomega.Expect(mockService.saveDraftPayload).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("deletes the authenticated customer's draft", func() {
+			router.DELETE("/submissions/draft", withUserID(42), handler.DeleteSubmissionDraft)
+			recorder := httptest.NewRecorder()
+
+			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodDelete, "/submissions/draft", nil))
+
+			gomega.Expect(recorder.Code).To(gomega.Equal(http.StatusOK))
+			gomega.Expect(mockService.deleteDraftUserID).To(gomega.Equal(uint(42)))
+		})
+	})
+
 	ginkgo.Describe("CreateSubmission", func() {
 		var (
 			router      *gin.Engine
@@ -690,16 +819,71 @@ var _ = ginkgo.Describe("SubmissionHandler", func() {
 			gomega.Expect(w.Header().Get("Content-Disposition")).To(gomega.ContainSubstring("sample_template.xlsx"))
 		})
 
-		ginkgo.It("downloads uploaded sample template by redirecting to resolved location", func() {
+		ginkgo.It("passes selected test service IDs into the Excel template", func() {
+			router.GET("/submissions/samples/template", handler.DownloadSampleTemplate)
+			req := httptest.NewRequest(
+				http.MethodGet,
+				"/submissions/samples/template?test_service_ids=2,5",
+				nil,
+			)
+			w = httptest.NewRecorder()
+
+			router.ServeHTTP(w, req)
+
+			gomega.Expect(w.Code).To(gomega.Equal(http.StatusOK))
+			gomega.Expect(mockService.templateServiceIDs).To(gomega.Equal([]uint{2, 5}))
+		})
+
+		ginkgo.It("passes frontend dropdown options into the Excel template", func() {
+			router.POST("/submissions/samples/template", handler.DownloadSampleTemplateWithDropdownOptions)
+			req := httptest.NewRequest(
+				http.MethodPost,
+				"/submissions/samples/template",
+				bytes.NewBufferString(`{"test_service_ids":[2,5],"dropdown_options":{"sample_models":["Mamalia"]}}`),
+			)
+			req.Header.Set("Content-Type", "application/json")
+			w = httptest.NewRecorder()
+
+			router.ServeHTTP(w, req)
+
+			gomega.Expect(w.Code).To(gomega.Equal(http.StatusOK))
+			gomega.Expect(mockService.templateDropdownIDs).To(gomega.Equal([]uint{2, 5}))
+			gomega.Expect(mockService.templateDropdownOptions.SampleModels).To(gomega.Equal([]string{"Mamalia"}))
+		})
+
+		ginkgo.It("processes uploaded templates before download", func() {
+			workbook := excelize.NewFile()
+			sheet := workbook.GetSheetName(0)
+			for idx, header := range []string{
+				"Kode Sampel",
+				"Model Sampel",
+				"Tanggal Produksi",
+				"Tanggal Kadaluarsa",
+				"Jenis Uji",
+			} {
+				column, err := excelize.ColumnNumberToName(idx + 1)
+				gomega.Expect(err).ToNot(gomega.HaveOccurred())
+				gomega.Expect(workbook.SetCellValue(sheet, column+"1", header)).To(gomega.Succeed())
+			}
+			templateBytes := new(bytes.Buffer)
+			gomega.Expect(workbook.Write(templateBytes)).To(gomega.Succeed())
+			templateServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write(templateBytes.Bytes())
+			}))
+			defer templateServer.Close()
+
 			mockService.uploadedTemplate = &models.SubmissionSampleTemplate{FilePath: "gs://bucket/submission-sample-templates/template.xlsx", FileName: "customer-template.xlsx"}
+			mockStorage.resolveValue = templateServer.URL
 			router.GET("/submissions/samples/template", handler.DownloadSampleTemplate)
 			req := httptest.NewRequest(http.MethodGet, "/submissions/samples/template", nil)
 			w = httptest.NewRecorder()
 
 			router.ServeHTTP(w, req)
 
-			gomega.Expect(w.Code).To(gomega.Equal(http.StatusFound))
-			gomega.Expect(w.Header().Get("Location")).To(gomega.Equal("https://storage.example.test/submission-sample-templates/template.xlsx"))
+			gomega.Expect(w.Code).To(gomega.Equal(http.StatusOK))
+			gomega.Expect(w.Header().Get("Content-Disposition")).To(gomega.ContainSubstring("customer-template.xlsx"))
+			gomega.Expect(mockService.applyTemplateCalled).To(gomega.BeTrue())
+			gomega.Expect(mockService.applyTemplateIDs).To(gomega.BeEmpty())
 		})
 
 		ginkgo.It("uploads sample template successfully", func() {

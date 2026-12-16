@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { getAdminSubmissions, exportSubmissions } from "../../services/superAdminServices";
 import { apiFetch } from "../../services/api";
+import VerifiedSubmissionDeleteAction from "../../components/admin/VerifiedSubmissionDeleteAction";
 
 const STATUS_CONFIG = {
   pending_verification: { label: "Menunggu Verifikasi", bg: "bg-yellow-100", text: "text-yellow-700", dot: "bg-yellow-500" },
@@ -72,6 +73,7 @@ export default function PengajuanMasuk() {
   const [meta,         setMeta]         = useState({ page: 1, total: 0, total_pages: 1 });
   const [loading,      setLoading]      = useState(true);
   const [error,        setError]        = useState("");
+  const [deleteNotice, setDeleteNotice] = useState(null);
   const [page,         setPage]         = useState(1);
   const [search,       setSearch]       = useState("");
   const [filterStatus, setFilterStatus] = useState("all");
@@ -121,6 +123,21 @@ export default function PengajuanMasuk() {
       setUploadingTpl(false);
       if (templateRef.current) templateRef.current.value = "";
     }
+  };
+
+  const handleSubmissionDeleted = (id, message, cleanupPending) => {
+    setSubmissions(current => current.filter(submission => submission.id !== id));
+    setSelectedIds(current => {
+      const next = new Set(current);
+      next.delete(id);
+      return next;
+    });
+    setMeta(current => {
+      const total = Math.max(0, current.total - 1);
+      return { ...current, total, total_pages: Math.max(1, Math.ceil(total / PER_PAGE)) };
+    });
+    setDeleteNotice({ message, cleanupPending });
+    if (submissions.length === 1 && page > 1) setPage(current => Math.max(1, current - 1));
   };
 
   const filtered = useMemo(() => {
@@ -239,6 +256,21 @@ export default function PengajuanMasuk() {
             </button>
           </div>
         </div>
+
+        {deleteNotice && (
+          <div role="status" className={`rounded-xl border px-4 py-3 text-sm ${
+            deleteNotice.cleanupPending
+              ? "border-amber-200 bg-amber-50 text-amber-800"
+              : "border-green-200 bg-green-50 text-green-700"
+          }`}>
+            <div className="flex items-center justify-between gap-3">
+              <span>{deleteNotice.message}</span>
+              <button type="button" onClick={() => setDeleteNotice(null)} className="text-xs font-semibold hover:underline">
+                Tutup
+              </button>
+            </div>
+          </div>
+        )}
 
         {exportError && (
           <div className="bg-red-50 border border-red-200 text-red-600 text-sm
@@ -474,18 +506,24 @@ export default function PengajuanMasuk() {
                     </td>
                     <td className="px-4 py-3"><StatusPill status={s.process_status} /></td>
                     <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
-                      <button
-                        onClick={() => navigate(`detail/${s.id}`, { state: { submission: s } })}
-                        className="inline-flex items-center gap-1.5 text-[#233B6E]
-                          text-xs font-semibold hover:underline whitespace-nowrap">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                          strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
-                          className="w-4 h-4">
-                          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
-                          <circle cx="12" cy="12" r="3"/>
-                        </svg>
-                        Detail
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <VerifiedSubmissionDeleteAction
+                          submission={s}
+                          onDeleted={handleSubmissionDeleted}
+                        />
+                        <button
+                          onClick={() => navigate(`detail/${s.id}`, { state: { submission: s } })}
+                          className="inline-flex items-center gap-1.5 text-[#233B6E]
+                            text-xs font-semibold hover:underline whitespace-nowrap">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
+                            className="w-4 h-4">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                            <circle cx="12" cy="12" r="3"/>
+                          </svg>
+                          Detail
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

@@ -65,6 +65,10 @@ func (f failingDocumentStorage) DeleteBimtekMagangFiles(ctx context.Context, loc
 	return 0, nil
 }
 
+func (f failingDocumentStorage) DeleteSubmissionFiles(ctx context.Context, locations []string) (int, error) {
+	return 0, nil
+}
+
 type MockAdminService struct {
 	createCalled bool
 	createReq    dto.AdminRequest

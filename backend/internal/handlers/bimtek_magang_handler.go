@@ -446,7 +446,9 @@ func (h *BimtekMagangHandler) DeleteApplication(c *gin.Context) {
 	}
 	if err := services.ReauthenticateBimtekMagangDeletion(userID, role, request.CurrentPassword); err != nil {
 		if errors.Is(err, services.ErrBimtekMagangDeleteReauthenticationFailed) {
-			utils.ErrorResponse(c, http.StatusUnauthorized, "Password akun tidak valid atau sesi admin sudah tidak aktif.")
+			utils.ErrorResponse(c, http.StatusForbidden, "Password akun salah. Silakan coba lagi.")
+		} else if errors.Is(err, services.ErrAdminReauthenticationUnavailable) {
+			utils.ErrorResponse(c, http.StatusUnauthorized, "Sesi admin sudah tidak aktif. Silakan masuk kembali.")
 		} else {
 			utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal memverifikasi ulang akun admin.")
 		}
