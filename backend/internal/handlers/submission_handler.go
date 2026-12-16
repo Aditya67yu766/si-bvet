@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -723,6 +722,11 @@ func (h *SubmissionHandler) DownloadSampleTemplate(c *gin.Context) {
 }
 
 func (h *SubmissionHandler) DownloadSampleTemplateWithDropdownOptions(c *gin.Context) {
+	requestStartedAt := time.Now()
+	defer func() {
+		log.Printf("[INFO] sample template request completed in %s", time.Since(requestStartedAt))
+	}()
+
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSampleTemplateOptionsPayloadSize)
 	var req dto.SampleTemplateDropdownRequest
 	decoder := json.NewDecoder(c.Request.Body)
@@ -735,47 +739,24 @@ func (h *SubmissionHandler) DownloadSampleTemplateWithDropdownOptions(c *gin.Con
 		return
 	}
 
-	uploadedTemplate, err := h.Service.GetUploadedSampleTemplate()
+	stageStartedAt := time.Now()
+	log.Printf("[INFO] sample template: generating built-in template")
+	fileBuffer, err := h.Service.GetSampleTemplateWithDropdownOptions(req.TestServiceIDs, req.DropdownOptions)
+	generatedBytes := 0
+	if fileBuffer != nil {
+		generatedBytes = fileBuffer.Len()
+	}
+	log.Printf(
+		"[INFO] sample template: built-in template generation completed in %s (bytes=%d)",
+		time.Since(stageStartedAt),
+		generatedBytes,
+	)
 	if err != nil {
 		utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	var fileBuffer *bytes.Buffer
-	fileName := "sample_template.xlsx"
-	if uploadedTemplate != nil {
-		templateBytes, readErr := h.readUploadedTemplateBytes(c, uploadedTemplate.FilePath)
-		if readErr != nil {
-			log.Printf(
-				"[WARN] gagal membaca template sampel unggahan %d (%s): %v; menggunakan template default",
-				uploadedTemplate.ID,
-				uploadedTemplate.FilePath,
-				readErr,
-			)
-		} else {
-			fileBuffer, err = h.Service.ApplyDropdownOptionsToUploadedTemplate(
-				templateBytes,
-				req.TestServiceIDs,
-				req.DropdownOptions,
-			)
-			if err != nil {
-				utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
-				return
-			}
-			if strings.TrimSpace(uploadedTemplate.FileName) != "" {
-				fileName = uploadedTemplate.FileName
-			}
-		}
-	}
-	if fileBuffer == nil {
-		fileBuffer, err = h.Service.GetSampleTemplateWithDropdownOptions(req.TestServiceIDs, req.DropdownOptions)
-		if err != nil {
-			utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", fileName))
+	c.Header("Content-Disposition", "attachment; filename=sample_template.xlsx")
 	c.Data(
 		http.StatusOK,
 		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

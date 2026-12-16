@@ -838,6 +838,7 @@ var _ = ginkgo.Describe("SubmissionHandler", func() {
 		})
 
 		ginkgo.It("passes frontend dropdown options into the Excel template", func() {
+			mockService.uploadedTemplateErr = errors.New("uploaded template lookup should be skipped")
 			router.POST("/submissions/samples/template", handler.DownloadSampleTemplateWithDropdownOptions)
 			req := httptest.NewRequest(
 				http.MethodPost,
@@ -852,6 +853,7 @@ var _ = ginkgo.Describe("SubmissionHandler", func() {
 			gomega.Expect(w.Code).To(gomega.Equal(http.StatusOK))
 			gomega.Expect(mockService.templateDropdownIDs).To(gomega.Equal([]uint{2, 5}))
 			gomega.Expect(mockService.templateDropdownOptions.SampleModels).To(gomega.Equal([]string{"Mamalia"}))
+			gomega.Expect(mockService.applyDropdownCalled).To(gomega.BeFalse())
 		})
 
 		ginkgo.It("processes uploaded templates before download", func() {

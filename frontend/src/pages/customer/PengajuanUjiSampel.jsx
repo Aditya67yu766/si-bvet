@@ -71,7 +71,7 @@ const EMPTY_STEP3 = {
 };
 
 // Download a template whose test dropdown only contains the selected services.
-const TEMPLATE_DOWNLOAD_TIMEOUT_MS = 60_000;
+const TEMPLATE_DOWNLOAD_TIMEOUT_MS = 120_000;
 
 const downloadTemplate = async (testServiceIds) => {
   const controller = new AbortController();
