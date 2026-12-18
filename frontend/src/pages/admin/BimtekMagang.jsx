@@ -167,14 +167,15 @@ export default function BimtekMagangApplications() {
       const url = resolveFileUrl(json.data?.url);
       if (!url) throw new Error("Berkas dokumen tidak tersedia.");
 
-      // PDF dan dokumen lain dibuka di viewer bawaan browser yang sudah punya tombol unduh.
-      if (!isImageUrl(url)) {
+      // PDF dan dokumen lain, termasuk bukti konsultasi, dibuka di tab baru
+      // seperti unduhan proposal agar bisa dilihat dan diunduh dari viewer browser.
+      if (!isImageUrl(url) || doc.key === "consultation-proof") {
         preview.opener = null;
         preview.location.href = url;
         return;
       }
 
-      // Gambar (mis. bukti konsultasi) tidak punya tombol unduh di viewer bawaan browser,
+      // Gambar persyaratan lain tidak punya tombol unduh di viewer bawaan browser,
       // jadi tampilkan pratinjau dengan tombol unduh sendiri.
       let blob = null;
       try {

@@ -10,7 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func TestRequiredConsultationProofAcceptsImageAndRejectsOtherFormats(t *testing.T) {
+func TestRequiredConsultationProofAcceptsPdfAndImagesAndRejectsOtherFormats(t *testing.T) {
 	tests := []struct {
 		name     string
 		filename string
@@ -18,8 +18,9 @@ func TestRequiredConsultationProofAcceptsImageAndRejectsOtherFormats(t *testing.
 	}{
 		{name: "PNG screenshot", filename: "consultation.png"},
 		{name: "JPEG screenshot", filename: "consultation.jpg"},
-		{name: "PDF is not a screenshot", filename: "consultation.pdf", wantErr: true},
-		{name: "missing screenshot", wantErr: true},
+		{name: "PDF document", filename: "consultation.pdf"},
+		{name: "unsupported format", filename: "consultation.txt", wantErr: true},
+		{name: "missing proof", wantErr: true},
 	}
 
 	for _, tt := range tests {

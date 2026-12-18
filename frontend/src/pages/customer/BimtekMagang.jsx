@@ -16,9 +16,10 @@ const DOCUMENTS = [
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const CONSULTATION_PROOF_FIELD = "consultation_proof";
-const CONSULTATION_PROOF_LABEL = "Bukti konsultasi (screenshot)";
+const CONSULTATION_PROOF_LABEL = "Bukti konsultasi";
 const MAX_PROOF_SIZE = 5 * 1024 * 1024;
 const FILE_ACCEPT = ".pdf,.doc,.docx,.jpg,.jpeg,.png";
+const CONSULTATION_PROOF_ACCEPT = ".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png";
 const PAYMENT_PROOF_ACCEPT = ".pdf,.jpg,.jpeg,.png";
 
 function tariffForDays(days) {
@@ -360,8 +361,8 @@ export default function BimtekMagang() {
           ))}
           <label className="block rounded-xl border border-dashed border-[#AAB4C8] bg-[#F8F9FC] p-4">
             <span className="block text-sm font-semibold text-[#233B6E]">{CONSULTATION_PROOF_LABEL} <span className="text-red-500">*</span></span>
-            <span className="mt-1 block text-xs text-gray-500">JPG, JPEG, atau PNG — maksimal 10 MB.</span>
-            <input required type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+            <span className="mt-1 block text-xs text-gray-500">PDF, JPG, JPEG, atau PNG — maksimal 10 MB.</span>
+            <input required type="file" accept={CONSULTATION_PROOF_ACCEPT}
               onChange={(event) => setConsultationProof(event.target.files?.[0] ?? null)}
               className="mt-3 block w-full text-sm text-gray-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#233B6E] file:px-3 file:py-2 file:font-semibold file:text-white hover:file:bg-[#1a2d56]" />
           </label>

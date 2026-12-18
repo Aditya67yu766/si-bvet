@@ -160,7 +160,7 @@ func (h *BimtekMagangHandler) requiredDocument(c *gin.Context, field string) (*m
 }
 
 func (h *BimtekMagangHandler) requiredConsultationProof(c *gin.Context, field string) (*multipart.FileHeader, error) {
-	return h.requiredFile(c, field, "Bukti konsultasi harus berupa JPG, JPEG, atau PNG.", ".jpg", ".jpeg", ".png")
+	return h.requiredFile(c, field, "Bukti konsultasi harus berupa PDF, JPG, JPEG, atau PNG.", ".pdf", ".jpg", ".jpeg", ".png")
 }
 
 func (h *BimtekMagangHandler) requiredFile(c *gin.Context, field, formatError string, extensions ...string) (*multipart.FileHeader, error) {

@@ -58,7 +58,7 @@ Tujuan: acuan sementara komunikasi frontend-backend.
 
 ## Pengajuan BIMTEK / Magang
 
-Customer yang sudah login mengirim `POST /api/customer/bimtek-magang` sebagai `multipart/form-data`. Field `identity_document`, `request_letter`, `proposal_document`, dan `consultation_proof` wajib diisi; bukti konsultasi hanya menerima JPG/JPEG/PNG. Setiap dokumen maksimal 10 MB dan ukuran total request maksimal 42 MB. Bukti konsultasi tersedia bagi admin/superadmin melalui `GET /api/admin/bimtek-magang/:id/documents/consultation-proof`.
+Customer yang sudah login mengirim `POST /api/customer/bimtek-magang` sebagai `multipart/form-data`. Field `identity_document`, `request_letter`, `proposal_document`, dan `consultation_proof` wajib diisi; bukti konsultasi menerima PDF/JPG/JPEG/PNG. Setiap dokumen maksimal 10 MB dan ukuran total request maksimal 42 MB. Bukti konsultasi tersedia bagi admin/superadmin melalui `GET /api/admin/bimtek-magang/:id/documents/consultation-proof`.
 
 ## Pembayaran Magang / Penelitian
 
