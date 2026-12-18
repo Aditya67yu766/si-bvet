@@ -78,7 +78,27 @@ export default function LoginPage() {
     <div className="min-h-screen bg-[#233B6E] flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-[680px] bg-[#EFF0F4] rounded-3xl px-8 sm:px-14 pt-0 pb-10 shadow-2xl">
 
-        <div className="flex flex-col items-center mb-8 pt-6">
+        <div className="pt-6">
+          <Link to="/"
+            className="group inline-flex items-center gap-1.5 rounded-full bg-white/70 py-1 pl-1 pr-3.5
+              text-xs font-medium text-[#415F9D] ring-1 ring-[#233B6E]/10 backdrop-blur
+              shadow-sm transition-all duration-200
+              hover:bg-white hover:text-[#233B6E] hover:ring-[#233B6E]/20 hover:shadow-md
+              active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#233B6E]">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#233B6E]
+              text-white transition-colors duration-200 group-hover:bg-[#415F9D]">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"
+                strokeLinecap="round" strokeLinejoin="round"
+                className="w-3 h-3 transition-transform duration-200 group-hover:-translate-x-0.5">
+                <path d="M19 12H5"/>
+                <path d="M12 19l-7-7 7-7"/>
+              </svg>
+            </span>
+            <span>Kembali ke Halaman Utama</span>
+          </Link>
+        </div>
+
+        <div className="flex flex-col items-center mb-8 pt-3">
           <Link to="/" className="flex flex-col items-center group">
             <img src={logo} alt="SI-BVET Lampung"
               className="h-20 w-auto object-contain group-hover:opacity-80 transition-opacity" />
