@@ -281,6 +281,38 @@ func (h *SubmissionHandler) GetAllSubmissions(c *gin.Context) {
 	})
 }
 
+type submissionDeleteRequest struct {
+	CurrentPassword string
+	Reason          string
+}
+
+func bindSubmissionDeleteRequest(c *gin.Context) (submissionDeleteRequest, bool) {
+	var request struct {
+		CurrentPassword string `json:"current_password"`
+		Reason          string `json:"reason"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4*1024)
+	if err := c.ShouldBindJSON(&request); err != nil {
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			utils.ErrorResponse(c, http.StatusRequestEntityTooLarge, "Ukuran permintaan penghapusan terlalu besar.")
+			return submissionDeleteRequest{}, false
+		}
+		utils.ErrorResponse(c, http.StatusBadRequest, "Password akun dan alasan penghapusan wajib diisi.")
+		return submissionDeleteRequest{}, false
+	}
+	request.Reason = strings.TrimSpace(request.Reason)
+	if strings.TrimSpace(request.CurrentPassword) == "" || request.Reason == "" {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Password akun dan alasan penghapusan wajib diisi.")
+		return submissionDeleteRequest{}, false
+	}
+	if len(request.Reason) > 500 {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Alasan penghapusan maksimal 500 karakter.")
+		return submissionDeleteRequest{}, false
+	}
+	return submissionDeleteRequest{CurrentPassword: request.CurrentPassword, Reason: request.Reason}, true
+}
+
 func (h *SubmissionHandler) DeleteVerifiedSubmission(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
@@ -299,27 +331,8 @@ func (h *SubmissionHandler) DeleteVerifiedSubmission(c *gin.Context) {
 		return
 	}
 
-	var request struct {
-		CurrentPassword string `json:"current_password"`
-		Reason          string `json:"reason"`
-	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4*1024)
-	if err := c.ShouldBindJSON(&request); err != nil {
-		var maxBytesError *http.MaxBytesError
-		if errors.As(err, &maxBytesError) {
-			utils.ErrorResponse(c, http.StatusRequestEntityTooLarge, "Ukuran permintaan penghapusan terlalu besar.")
-			return
-		}
-		utils.ErrorResponse(c, http.StatusBadRequest, "Password akun dan alasan penghapusan wajib diisi.")
-		return
-	}
-	request.Reason = strings.TrimSpace(request.Reason)
-	if strings.TrimSpace(request.CurrentPassword) == "" || request.Reason == "" {
-		utils.ErrorResponse(c, http.StatusBadRequest, "Password akun dan alasan penghapusan wajib diisi.")
-		return
-	}
-	if len(request.Reason) > 500 {
-		utils.ErrorResponse(c, http.StatusBadRequest, "Alasan penghapusan maksimal 500 karakter.")
+	request, ok := bindSubmissionDeleteRequest(c)
+	if !ok {
 		return
 	}
 	if err := services.ReauthenticateAdminAction(userID, role, request.CurrentPassword); err != nil {
@@ -366,6 +379,101 @@ func (h *SubmissionHandler) DeleteVerifiedSubmission(c *gin.Context) {
 		return
 	}
 	utils.MessageResponse(c, http.StatusOK, "Pengajuan sampel dan seluruh berkas terkait berhasil dihapus.")
+}
+
+// GetPaidSubmissions menampilkan pengajuan sampel yang pembayarannya sudah
+// terverifikasi. Endpoint ini hanya terdaftar pada grup route superadmin.
+func (h *SubmissionHandler) GetPaidSubmissions(c *gin.Context) {
+	page, perPage, err := parsePaginationParams(c)
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	submissions, total, err := services.GetPaidSubmissionsPaginated(page, perPage)
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal memuat data pengajuan berpembayaran terverifikasi.")
+		return
+	}
+
+	utils.DataResponse(c, http.StatusOK, "Paid submissions retrieved successfully", gin.H{
+		"data": submissions,
+		"meta": buildPaginationMeta(page, perPage, total),
+	})
+}
+
+// DeletePaidSubmission menghapus permanen pengajuan sampel yang pembayarannya
+// sudah terverifikasi. Hanya superadmin yang boleh mengakses aksi ini.
+func (h *SubmissionHandler) DeletePaidSubmission(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		utils.ErrorResponse(c, http.StatusBadRequest, "ID pengajuan tidak valid.")
+		return
+	}
+
+	userID, err := GetUserID(c)
+	if err != nil {
+		RespondUserIDError(c, err)
+		return
+	}
+	role, err := GetRole(c)
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusUnauthorized, "Sesi admin tidak valid.")
+		return
+	}
+	if role != "superadmin" {
+		utils.ErrorResponse(c, http.StatusForbidden, "Hanya superadmin yang dapat menghapus pengajuan dengan pembayaran terverifikasi.")
+		return
+	}
+
+	request, ok := bindSubmissionDeleteRequest(c)
+	if !ok {
+		return
+	}
+	if err := services.ReauthenticateAdminAction(userID, role, request.CurrentPassword); err != nil {
+		if errors.Is(err, services.ErrAdminReauthenticationFailed) {
+			utils.ErrorResponse(c, http.StatusForbidden, "Password akun salah. Silakan coba lagi.")
+		} else if errors.Is(err, services.ErrAdminReauthenticationUnavailable) {
+			utils.ErrorResponse(c, http.StatusUnauthorized, "Sesi admin sudah tidak aktif. Silakan masuk kembali.")
+		} else {
+			utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal memverifikasi ulang akun admin.")
+		}
+		return
+	}
+
+	fileLocations, err := services.DeletePaidSubmissionWithAudit(
+		uint(id), userID, role, request.Reason, c.ClientIP(), c.Request.Method, c.FullPath(),
+	)
+	if err != nil {
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			utils.ErrorResponse(c, http.StatusNotFound, "Pengajuan tidak ditemukan.")
+		case errors.Is(err, repositories.ErrSubmissionNotVerified):
+			utils.ErrorResponse(c, http.StatusConflict, "Hanya pengajuan yang sudah diverifikasi yang dapat dihapus.")
+		case errors.Is(err, repositories.ErrSubmissionPaymentNotVerified):
+			utils.ErrorResponse(c, http.StatusConflict, "Pengajuan belum memiliki pembayaran yang terverifikasi sehingga tidak dapat dihapus dari menu ini.")
+		case errors.Is(err, repositories.ErrSubmissionFilesShared):
+			utils.ErrorResponse(c, http.StatusConflict, "Berkas pengajuan digunakan oleh data lain sehingga tidak dapat dihapus dengan aman.")
+		case errors.Is(err, repositories.ErrSubmissionDeleteActorDenied), errors.Is(err, repositories.ErrSubmissionDeleteSuperAdminOnly):
+			utils.ErrorResponse(c, http.StatusForbidden, "Hanya superadmin yang dapat menghapus pengajuan dengan pembayaran terverifikasi.")
+		default:
+			utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal menghapus pengajuan sampel.")
+		}
+		return
+	}
+
+	pendingFiles, cleanupErr := h.fileStorage.DeleteSubmissionFiles(c.Request.Context(), fileLocations)
+	if cleanupErr != nil || pendingFiles > 0 {
+		log.Printf("[ERROR] paid sample submission %d deleted, but %d associated file(s) could not be removed: %v", id, pendingFiles, cleanupErr)
+		utils.DataResponse(
+			c,
+			http.StatusOK,
+			"Pengajuan berhasil dihapus, tetapi sebagian berkas belum berhasil dibersihkan. Hubungi administrator.",
+			gin.H{"file_cleanup_pending": pendingFiles},
+		)
+		return
+	}
+	utils.MessageResponse(c, http.StatusOK, "Pengajuan sampel berpembayaran terverifikasi dan seluruh berkas terkait berhasil dihapus.")
 }
 
 func (h *SubmissionHandler) ApproveSubmission(c *gin.Context) {

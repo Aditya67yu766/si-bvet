@@ -56,6 +56,15 @@ Tujuan: acuan sementara komunikasi frontend-backend.
 - Penghapusan dan audit log (aktor, tiket, pelanggan, status, nominal tagihan, serta alasan) disimpan dalam satu transaksi. Hosting harus menggunakan HTTPS untuk melindungi password autentikasi ulang saat transit.
 - Jika penghapusan record berhasil tetapi sebagian berkas storage gagal dibersihkan, API mengembalikan sukses dengan peringatan agar administrator menindaklanjuti cleanup.
 
+### Pembersihan pengajuan sampel berpembayaran terverifikasi (khusus superadmin)
+
+- `GET /api/superadmin/submissions/paid?page=1&per_page=20` hanya dapat dipakai superadmin dan mengembalikan pengajuan sampel yang tagihannya berstatus `paid` beserta data pelanggan dan tagihannya.
+- `DELETE /api/superadmin/submissions/:id/paid` hanya dapat dipakai superadmin yang login. Role admin, customer, atau superadmin yang tidak valid ditolak dengan `403 Forbidden`.
+- Request JSON wajib berisi `{"current_password":"<password akun superadmin yang login>","reason":"<alasan maksimal 500 karakter>"}` dan direautentikasi dengan aturan yang sama seperti penghapusan pengajuan biasa.
+- Hanya pengajuan berstatus terverifikasi yang memiliki tagihan `paid` yang dapat dihapus. Pengajuan tanpa tagihan atau tagihan belum lunas ditolak dengan `409 Conflict`; berkas yang masih dipakai data lain juga ditolak `409 Conflict`.
+- Penghapusan permanen mencakup sampel, jenis uji, tagihan lunas, bukti pembayaran, LHU, lampiran, dan seluruh berkas terkait. Audit log mencatat aktor, tiket, pelanggan, status, nominal tagihan, status tagihan, serta alasan.
+- Jika penghapusan record berhasil tetapi sebagian berkas storage gagal dibersihkan, API mengembalikan sukses dengan `file_cleanup_pending` agar superadmin menindaklanjuti cleanup.
+
 ## Pengajuan BIMTEK / Magang
 
 Customer yang sudah login mengirim `POST /api/customer/bimtek-magang` sebagai `multipart/form-data`. Field `identity_document`, `request_letter`, `proposal_document`, dan `consultation_proof` wajib diisi; bukti konsultasi menerima PDF/JPG/JPEG/PNG. Setiap dokumen maksimal 10 MB dan ukuran total request maksimal 42 MB. Bukti konsultasi tersedia bagi admin/superadmin melalui `GET /api/admin/bimtek-magang/:id/documents/consultation-proof`.

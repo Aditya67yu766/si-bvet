@@ -151,3 +151,14 @@ export const uploadSampleTemplate = (formData) =>
   });
 ​
 export const getActivityLogs = () => apiFetch("/superadmin/activity-logs");
+
+// Pembersihan pengajuan sampel dengan pembayaran terverifikasi (khusus superadmin)
+export const getPaidSubmissions = (params = "") =>
+  apiFetch(`/superadmin/submissions/paid${params}`);
+
+export const deletePaidSubmission = (id, data) =>
+  apiFetch(`/superadmin/submissions/${id}/paid`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });

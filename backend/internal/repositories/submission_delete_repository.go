@@ -14,15 +14,57 @@ import (
 )
 
 var (
-	ErrSubmissionNotVerified       = errors.New("submission has not been verified")
-	ErrSubmissionHasPaidBilling    = errors.New("submission has a paid billing")
-	ErrSubmissionFilesShared       = errors.New("submission files are referenced by other records")
-	ErrSubmissionDeleteActorDenied = errors.New("actor is not authorized to delete submissions")
+	ErrSubmissionNotVerified          = errors.New("submission has not been verified")
+	ErrSubmissionHasPaidBilling       = errors.New("submission has a paid billing")
+	ErrSubmissionPaymentNotVerified   = errors.New("submission payment has not been verified")
+	ErrSubmissionFilesShared          = errors.New("submission files are referenced by other records")
+	ErrSubmissionDeleteActorDenied    = errors.New("actor is not authorized to delete submissions")
+	ErrSubmissionDeleteSuperAdminOnly = errors.New("only superadmin can delete paid submissions")
 )
+
+type submissionDeletePolicy struct {
+	allowedRoles map[string]struct{}
+	requirePaid  bool
+	allowPaid    bool
+	auditLabel   string
+}
 
 func DeleteVerifiedSubmissionWithAudit(
 	id, actorID uint,
 	actorRole, reason, ipAddress, method, endpoint string,
+) ([]string, error) {
+	return deleteSubmissionWithAudit(
+		id, actorID, actorRole, reason, ipAddress, method, endpoint,
+		submissionDeletePolicy{
+			allowedRoles: map[string]struct{}{"admin": {}, "superadmin": {}},
+			allowPaid:    false,
+			auditLabel:   "Penghapusan permanen pengajuan sampel",
+		},
+	)
+}
+
+// DeletePaidSubmissionWithAudit menghapus pengajuan sampel yang pembayarannya
+// sudah terverifikasi. Kebijakan ini hanya berlaku untuk superadmin dan tetap
+// mencatat jejak audit lengkap sebelum data keuangan dihapus.
+func DeletePaidSubmissionWithAudit(
+	id, actorID uint,
+	actorRole, reason, ipAddress, method, endpoint string,
+) ([]string, error) {
+	return deleteSubmissionWithAudit(
+		id, actorID, actorRole, reason, ipAddress, method, endpoint,
+		submissionDeletePolicy{
+			allowedRoles: map[string]struct{}{"superadmin": {}},
+			requirePaid:  true,
+			allowPaid:    true,
+			auditLabel:   "Penghapusan permanen pengajuan sampel dengan pembayaran terverifikasi",
+		},
+	)
+}
+
+func deleteSubmissionWithAudit(
+	id, actorID uint,
+	actorRole, reason, ipAddress, method, endpoint string,
+	policy submissionDeletePolicy,
 ) ([]string, error) {
 	var fileLocations []string
 	err := db.DB.Transaction(func(tx *gorm.DB) error {
@@ -38,7 +80,13 @@ func DeleteVerifiedSubmissionWithAudit(
 		if err := tx.First(&actor, actorID).Error; err != nil {
 			return err
 		}
-		if actor.Role != actorRole || !actor.IsActive || (actorRole != "admin" && actorRole != "superadmin") {
+		if actor.Role != actorRole || !actor.IsActive {
+			return ErrSubmissionDeleteActorDenied
+		}
+		if _, allowed := policy.allowedRoles[strings.TrimSpace(actorRole)]; !allowed {
+			if policy.requirePaid {
+				return ErrSubmissionDeleteSuperAdminOnly
+			}
 			return ErrSubmissionDeleteActorDenied
 		}
 
@@ -47,7 +95,11 @@ func DeleteVerifiedSubmissionWithAudit(
 		if billingErr != nil && !errors.Is(billingErr, gorm.ErrRecordNotFound) {
 			return billingErr
 		}
-		if billingErr == nil && strings.EqualFold(strings.TrimSpace(billing.PaymentStatus), "paid") {
+		billingPaid := billingErr == nil && strings.EqualFold(strings.TrimSpace(billing.PaymentStatus), "paid")
+		if policy.requirePaid && !billingPaid {
+			return ErrSubmissionPaymentNotVerified
+		}
+		if !policy.allowPaid && billingPaid {
 			return ErrSubmissionHasPaidBilling
 		}
 
@@ -94,8 +146,8 @@ func DeleteVerifiedSubmissionWithAudit(
 			billingAmount = billing.TotalAmount
 		}
 		activity := fmt.Sprintf(
-			"Penghapusan permanen pengajuan sampel #%d (tiket=%s, pelanggan_id=%d, status=%s, jumlah_sampel=%d, status_tagihan=%s, nominal_tagihan=%.2f). Alasan: %s",
-			submission.ID, submission.NoTicket, submission.UserID, submission.ProcessStatus,
+			"%s #%d (tiket=%s, pelanggan_id=%d, status=%s, jumlah_sampel=%d, status_tagihan=%s, nominal_tagihan=%.2f). Alasan: %s",
+			policy.auditLabel, submission.ID, submission.NoTicket, submission.UserID, submission.ProcessStatus,
 			submission.SamplesCount, billingStatus, billingAmount, strings.Join(strings.Fields(reason), " "),
 		)
 		actorName := strings.TrimSpace(actor.FullName)

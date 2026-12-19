@@ -100,6 +100,8 @@ func RegisterRoutes(r *gin.Engine, deps Dependencies) {
 				superAdminGroup.POST("/test-services/import", testServiceHandler.ImportTestServicesExcel)
 
 				superAdminGroup.POST("/submissions/samples/template", submissionHandler.UploadSampleTemplate)
+				superAdminGroup.GET("/submissions/paid", submissionHandler.GetPaidSubmissions)
+				superAdminGroup.DELETE("/submissions/:id/paid", submissionHandler.DeletePaidSubmission)
 
 				superAdminGroup.GET("/activity-logs", activityLogHandler.GetActivityLogs)
 			}

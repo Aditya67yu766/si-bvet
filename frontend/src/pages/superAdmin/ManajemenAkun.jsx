@@ -14,11 +14,11 @@ const UNIT_LAB_OPTIONS = [
 ​
 const ROLE_OPTIONS = [
   { value: "admin",      label: "Petugas" },
-  { value: "superadmin", label: "Admin" },
+  { value: "superadmin", label: "Super Admin" },
 ];
 ​
 const roleLabel = (role) =>
-  role === "superadmin" || role === "superAdmin" ? "Admin" : "Petugas";
+  role === "superadmin" || role === "superAdmin" ? "Super Admin" : "Petugas";
 ​
 const VIEW = { LIST: "list", TAMBAH: "tambah", DETAIL: "detail" };
 ​

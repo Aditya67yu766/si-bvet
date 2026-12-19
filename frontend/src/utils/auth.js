@@ -42,5 +42,5 @@ export const getDashboardPath = (role) => ({
 export const getRoleLabel = (role) => ({
   customer:   "Pelanggan",
   admin:      "Petugas Lab",
-  superadmin: "Admin Lab",
+  superadmin: "Super Admin",
 }[(role ?? "").toLowerCase()] ?? role);

@@ -162,7 +162,7 @@ func setupSubmissionDeleteDB(t *testing.T) *gorm.DB {
 		}
 	})
 	if err := testDB.AutoMigrate(
-		&models.User{}, &models.Submission{}, &models.Sample{}, &models.TestService{},
+		&models.User{}, &models.Customer{}, &models.Submission{}, &models.Sample{}, &models.TestService{},
 		&models.TestRequest{}, &models.Billing{}, &models.LhuDocument{}, &models.ActivityLog{},
 	); err != nil {
 		t.Fatal(err)

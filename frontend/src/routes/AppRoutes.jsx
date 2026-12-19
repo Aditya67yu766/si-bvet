@@ -35,6 +35,7 @@ import SuperAdminBeranda             from "../pages/superAdmin/Beranda";
 import SuperAdminRegistrasiPelanggan from "../pages/superAdmin/RegistrasiPelanggan";
 import SuperAdminDetailPelanggan     from "../pages/superAdmin/DetailPelanggan";
 import SuperAdminPengajuanMasuk      from "../pages/superAdmin/PengajuanMasuk";
+import SuperAdminBersihkanPengajuan  from "../pages/superAdmin/BersihkanPengajuan";
 import SuperAdminDetailPengajuan     from "../pages/superAdmin/DetailPengajuanMasuk";
 import SuperAdminProsesPengujian     from "../pages/superAdmin/ProsesPengujian";
 import SuperAdminLaporanHasilUji     from "../pages/superAdmin/LaporanHasilUji";
@@ -110,6 +111,7 @@ export default function AppRoutes() {
         <Route path="registrasi-pelanggan"         element={<SuperAdminRegistrasiPelanggan />} />
         <Route path="registrasi-pelanggan/:id"     element={<SuperAdminDetailPelanggan />} />
         <Route path="pengajuan-masuk"              element={<SuperAdminPengajuanMasuk />} />
+        <Route path="bersihkan-pengajuan"          element={<SuperAdminBersihkanPengajuan />} />
         <Route path="bimtek-magang"                element={<BimtekMagangApplications />} />
         <Route path="bimtek-magang/pembayaran"     element={<BimtekMagangBilling />} />
         <Route path="pengajuan-masuk/detail/:id"   element={<SuperAdminDetailPengajuan />} />

@@ -85,3 +85,52 @@ func TestDeleteVerifiedSubmissionPasswordErrorsDoNotLogOut(t *testing.T) {
 		t.Fatalf("inactive admin status = %d, want %d; response: %s", inactiveAdmin.Code, http.StatusUnauthorized, inactiveAdmin.Body.String())
 	}
 }
+
+func TestDeletePaidSubmissionRejectsNonSuperAdmin(t *testing.T) {
+	previousMode := gin.Mode()
+	gin.SetMode(gin.TestMode)
+	t.Cleanup(func() { gin.SetMode(previousMode) })
+
+	router := gin.New()
+	router.DELETE("/submissions/:id/paid", func(c *gin.Context) {
+		c.Set("user_id", uint(1))
+		c.Set("role", "admin")
+		c.Next()
+	}, handlers.NewSubmissionHandler(nil).DeletePaidSubmission)
+
+	body := `{"current_password":"secret","reason":"Pembersihan data"}`
+	request := httptest.NewRequest(http.MethodDelete, "/submissions/1/paid", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("non-superadmin status = %d, want %d; response: %s", recorder.Code, http.StatusForbidden, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), "Hanya superadmin") {
+		t.Fatalf("non-superadmin response did not explain the restriction: %s", recorder.Body.String())
+	}
+}
+
+func TestDeletePaidSubmissionAllowsSuperAdminRolePastRoleCheck(t *testing.T) {
+	previousMode := gin.Mode()
+	gin.SetMode(gin.TestMode)
+	t.Cleanup(func() { gin.SetMode(previousMode) })
+
+	router := gin.New()
+	router.DELETE("/submissions/:id/paid", func(c *gin.Context) {
+		c.Set("user_id", uint(2))
+		c.Set("role", "superadmin")
+		c.Next()
+	}, handlers.NewSubmissionHandler(nil).DeletePaidSubmission)
+
+	body := `{"current_password":"secret","reason":""}`
+	request := httptest.NewRequest(http.MethodDelete, "/submissions/1/paid", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("superadmin with empty reason status = %d, want %d; response: %s", recorder.Code, http.StatusBadRequest, recorder.Body.String())
+	}
+}
