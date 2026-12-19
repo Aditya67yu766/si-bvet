@@ -110,7 +110,7 @@ func billingMultipartRequest(path, fieldName, fileName string) (*http.Request, e
 	if err != nil {
 		return nil, err
 	}
-	_, _ = part.Write([]byte("proof-content"))
+	_, _ = part.Write([]byte("%PDF-1.4\nproof-content"))
 	_ = writer.Close()
 
 	req := httptest.NewRequest(http.MethodPost, path, body)
@@ -230,7 +230,7 @@ var _ = ginkgo.Describe("BillingHandler", func() {
 			mockService *MockBillingService
 			handler     *handlers.BillingHandler
 			w           *httptest.ResponseRecorder
-			proofPath    string
+			proofPath   string
 		)
 
 		ginkgo.BeforeEach(func() {
@@ -269,6 +269,27 @@ var _ = ginkgo.Describe("BillingHandler", func() {
 
 			gomega.Expect(w.Code).To(gomega.Equal(http.StatusBadRequest))
 			gomega.Expect(w.Body.String()).To(gomega.ContainSubstring("Proof file is required"))
+		})
+
+		ginkgo.It("rejects a proof larger than 5 MB", func() {
+			const maxProofSize = 5 * 1024 * 1024
+			router.POST("/billings/:submission_id/proof", handler.UploadBillingProof)
+			body := &bytes.Buffer{}
+			writer := multipart.NewWriter(body)
+			part, err := writer.CreateFormFile("proof", "proof-test.pdf")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			_, err = part.Write(append([]byte("%PDF-1.4\n"), bytes.Repeat([]byte("x"), maxProofSize)...))
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(writer.Close()).To(gomega.Succeed())
+			req := httptest.NewRequest(http.MethodPost, "/billings/123/proof", body)
+			req.Header.Set("Content-Type", writer.FormDataContentType())
+			w = httptest.NewRecorder()
+
+			router.ServeHTTP(w, req)
+
+			gomega.Expect(w.Code).To(gomega.Equal(http.StatusRequestEntityTooLarge))
+			gomega.Expect(w.Body.String()).To(gomega.ContainSubstring("maksimal 5 MB"))
+			gomega.Expect(mockService.uploadCalled).To(gomega.BeFalse())
 		})
 
 		ginkgo.It("uploads proof and updates status on success", func() {

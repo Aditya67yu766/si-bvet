@@ -1,17 +1,22 @@
 package handlers
 
 import (
-	"context"
+	"errors"
+	"mime/multipart"
 	"net/http"
+	"path/filepath"
 	"si-bvet/internal/dto"
 	"si-bvet/internal/models"
 	"si-bvet/internal/services"
 	"si-bvet/internal/storage"
 	"si-bvet/internal/utils"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 )
+
+const maxBillingProofSize = 5 * 1024 * 1024
 
 type BillingServiceInterface interface {
 	CreateBilling(submissionID uint, code string, amount float64, noRegistration string, noEpi string, now time.Time) error
@@ -197,13 +202,27 @@ func (h *BillingHandler) UploadBillingProof(c *gin.Context) {
 		return
 	}
 
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBillingProofSize+1024*1024)
 	proofFile, err := c.FormFile("proof")
 	if err != nil {
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			utils.ErrorResponse(c, http.StatusRequestEntityTooLarge, "Ukuran bukti pembayaran maksimal 5 MB.")
+			return
+		}
 		utils.ErrorResponse(c, http.StatusBadRequest, "Proof file is required")
 		return
 	}
+	if err := validateBillingProof(proofFile); err != nil {
+		if proofFile.Size > maxBillingProofSize {
+			utils.ErrorResponse(c, http.StatusRequestEntityTooLarge, err.Error())
+		} else {
+			utils.ErrorResponse(c, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
 
-	proofPath, err := h.fileStorage.SaveBillingProof(context.Background(), proofFile)
+	proofPath, err := h.fileStorage.SaveBillingProof(c.Request.Context(), proofFile)
 	if err != nil {
 		utils.ErrorResponse(c, http.StatusInternalServerError, "Failed to save proof file")
 		return
@@ -221,6 +240,37 @@ func (h *BillingHandler) UploadBillingProof(c *gin.Context) {
 	}
 
 	utils.MessageResponse(c, http.StatusOK, "Proof of payment updated successfully")
+}
+
+func validateBillingProof(file *multipart.FileHeader) error {
+	if file.Size == 0 || file.Size > maxBillingProofSize {
+		return errors.New("Ukuran bukti pembayaran harus lebih dari 0 dan maksimal 5 MB.")
+	}
+
+	extension := strings.ToLower(filepath.Ext(file.Filename))
+	if extension != ".pdf" && extension != ".jpg" && extension != ".jpeg" && extension != ".png" {
+		return errors.New("Format bukti pembayaran harus PDF, JPG, atau PNG.")
+	}
+
+	openedFile, err := file.Open()
+	if err != nil {
+		return errors.New("Gagal membaca bukti pembayaran.")
+	}
+	header := make([]byte, 512)
+	n, readErr := openedFile.Read(header)
+	closeErr := openedFile.Close()
+	if (readErr != nil && n == 0) || closeErr != nil {
+		return errors.New("Gagal membaca bukti pembayaran.")
+	}
+
+	contentType := http.DetectContentType(header[:n])
+	validType := extension == ".pdf" && strings.HasPrefix(contentType, "application/pdf") ||
+		(extension == ".jpg" || extension == ".jpeg") && strings.HasPrefix(contentType, "image/jpeg") ||
+		extension == ".png" && strings.HasPrefix(contentType, "image/png")
+	if !validType {
+		return errors.New("Isi file bukti pembayaran tidak cocok dengan format yang diizinkan.")
+	}
+	return nil
 }
 
 func VerifyPayment(c *gin.Context) {

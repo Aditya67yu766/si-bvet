@@ -319,6 +319,9 @@ export default function DetailPengajuan() {
       const res = await apiFetch(`/customer/billings/${id}/proof`, { method: "POST", body: fd });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
+        if (res.status === 413) {
+          throw new Error("Ukuran unggahan terlalu besar. Pastikan file bukti pembayaran maksimal 5 MB.");
+        }
         throw new Error(d.error ?? `Gagal mengunggah (kode ${res.status}).`);
       }
       setUploadMsg("✓ Bukti pembayaran berhasil diunggah. Menunggu verifikasi admin.");
