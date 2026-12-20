@@ -5,6 +5,7 @@ import { apiFetch } from "../../services/api";
 import { updateProfile } from "../../services/CustomerServices";
 import { getCart, removeFromCart, addToCart } from "../../utils/cart";
 import { parseSubmissionList } from "../../utils/parseList";
+import { createSampleLocationReader } from "../../utils/sampleTemplateLocation";
 import WilayahSelect from "../../components/WilayahSelect";
 import {
   TYPE_SERVICE,
@@ -16,7 +17,6 @@ import {
   PACKAGES,
   SEXES_LIST,
   LOCATION_TYPES,
-  SAMPLE_LOCATIONS,
   SPECIMEN_GROUPS,
   getSpecimensByGroup,
   getAnimalsByGroup,
@@ -106,7 +106,6 @@ const downloadTemplate = async (testServiceIds) => {
             sexes: SEXES_LIST,
             unit_ages: UNIT_AGES,
             vaccinated: VACCINATED,
-            sample_locations: SAMPLE_LOCATIONS,
           },
         }),
       },
@@ -252,13 +251,26 @@ const parseXLSX = (file, cartItems, callback) => {
     try {
       const workbook = XLSX.read(e.target.result, { type: "array", cellDates: true });
       const sheet    = workbook.Sheets[workbook.SheetNames[0]];
-      const allRows  = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" });
+      const allRows  = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", blankrows: true });
       if (allRows.length < 2) { callback(null, "File kosong atau hanya berisi header."); return; }
+      const headers = allRows[0];
+      const locationColumn = headers.findIndex((header) =>
+        TEMPLATE_FIELD_HEADERS.location_smpl.includes(normalizeTemplateHeader(header)),
+      );
+      const start = XLSX.utils.decode_range(sheet["!ref"]).s;
+      const readLocation = createSampleLocationReader(headers, workbook.Sheets.SampleRegionCatalog);
       const dataRows = allRows
         .slice(1)
-        .filter((r) => r[0] !== undefined && String(r[0]).trim() !== "");
+        .flatMap((row, i) => {
+          if (!String(row[0] ?? "").trim()) return [];
+          const rowIndex = start.r + i + 1;
+          const sample = rowToSample(row, cartItems, headers);
+          const cell = locationColumn < 0 ? null : sheet[XLSX.utils.encode_cell({ r: rowIndex, c: start.c + locationColumn })];
+          sample.location_smpl = readLocation(row, sample.location_smpl, rowIndex + 1, cell?.f);
+          return [sample];
+        });
       if (dataRows.length === 0) { callback(null, "Tidak ada data sampel di file."); return; }
-      callback(dataRows.map((r) => rowToSample(r, cartItems, allRows[0])), null);
+      callback(dataRows, null);
     } catch (err) {
       callback(null, "Gagal membaca XLSX: " + err.message);
     }
@@ -483,11 +495,10 @@ function SearchableSelect({ value, onChange, options, placeholder, disabled = fa
   const [search, setSearch] = useState("");
   const ref = useRef(null);
 
-  const filtered = search
-    ? options
-        .filter((o) => o.name.toLowerCase().includes(search.toLowerCase()))
-        .slice(0, 60)
-    : options.slice(0, 80);
+  const keyword = search.trim().toLowerCase();
+  const filtered = keyword
+    ? options.filter((o) => o.name.toLowerCase().includes(keyword))
+    : options;
 
   useEffect(() => {
     const fn = (e) => {
@@ -2129,6 +2140,9 @@ export default function PengajuanUjiSampel() {
                       {selectedTestServiceIds.length === 0
                         ? "Tambahkan jenis uji ke keranjang untuk mengaktifkan dropdown Excel."
                         : `Dropdown Jenis Uji akan memuat ${selectedTestServiceIds.length} pilihan dari keranjang.`}
+                    </p>
+                    <p className="text-xs text-gray-500">
+                      Isi Provinsi, Kabupaten/Kota, Kecamatan, dan Desa/Kelurahan dari kiri ke kanan. Lokasi Sampel terisi otomatis. Jika pilihan induk berubah, pilih ulang wilayah setelahnya.
                     </p>
                     {templateDownloadNotice && (
                       <p

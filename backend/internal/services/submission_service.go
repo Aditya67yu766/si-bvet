@@ -610,7 +610,7 @@ func sampleTemplateColumnWidth(header string) float64 {
 	case "jenislokasi", "locationtype":
 		return 16.43
 	case "lokasisampel", "locationsmpl":
-		return 16.43
+		return 48
 	case "telahdivaksin", "isvaccinated":
 		return 17.57
 	case "totalsampel", "totalsample":
@@ -675,6 +675,7 @@ func InjectSampleTemplateSystemDropdowns(
 	if err != nil {
 		return nil, errors.New("failed to read sample template excel")
 	}
+	defer f.Close()
 	sheetName, headerRowIdx, _, err := findSampleTemplateSheetAndTestServiceColumn(f)
 	if err != nil {
 		return nil, err
@@ -874,7 +875,7 @@ func InjectSampleTemplateSystemDropdowns(
 		{"age", "umur"},
 		{"owner", "pemilikhewan", "pemilik"},
 		{"totalsample", "totalsampel", "jumlahsampel"},
-		// Lokasi Sampel sengaja dibiarkan bebas diketik, tanpa dropdown.
+		// Hasil lokasi tetap satu sel; dropdown wilayah ada di kolom bantuan.
 		{"locationsmpl", "lokasisampel", "lokasipengambilan"},
 	} {
 		columnIndex, ok := findHeaderIndex(headerMap, aliases)
@@ -1629,6 +1630,7 @@ func GenerateSampleTemplateExcelWithDropdownOptions(
 	options dto.SampleTemplateDropdownOptions,
 ) (*bytes.Buffer, error) {
 	f := excelize.NewFile()
+	defer f.Close()
 	sheet := "SampleTemplate"
 	if err := f.SetSheetName("Sheet1", sheet); err != nil {
 		return nil, err
@@ -1651,6 +1653,7 @@ func GenerateSampleTemplateExcelWithDropdownOptions(
 		"Telah Divaksin",
 		"Total Sampel",
 	}
+	headers = append(headers, sampleRegionHeaders[:]...)
 
 	for idx, h := range headers {
 		col, _ := excelize.ColumnNumberToName(idx + 1)
@@ -1672,7 +1675,7 @@ func GenerateSampleTemplateExcelWithDropdownOptions(
 		"hari",
 		"PT Maju Ternak",
 		"",
-		"Kandang 1",
+		"",
 		"Ya",
 		1,
 	}
@@ -1701,9 +1704,6 @@ func GenerateSampleTemplateExcelWithDropdownOptions(
 	if len(options.UnitAges) > 0 {
 		example[9] = options.UnitAges[0]
 	}
-	if len(options.SampleLocations) > 0 {
-		example[12] = options.SampleLocations[0]
-	}
 	if len(options.Vaccinated) > 0 {
 		example[13] = options.Vaccinated[0]
 	}
@@ -1728,7 +1728,19 @@ func GenerateSampleTemplateExcelWithDropdownOptions(
 		return nil, err
 	}
 
-	return InjectSampleTemplateSystemDropdowns(buf.Bytes(), options)
+	withDropdowns, err := InjectSampleTemplateSystemDropdowns(buf.Bytes(), options)
+	if err != nil {
+		return nil, err
+	}
+	workbook, err := excelize.OpenReader(bytes.NewReader(withDropdowns.Bytes()))
+	if err != nil {
+		return nil, err
+	}
+	defer workbook.Close()
+	if err := addSampleRegionFields(workbook, sheet, headers, 13); err != nil {
+		return nil, err
+	}
+	return workbook.WriteToBuffer()
 }
 
 func ParseSamplesFromTemplateExcel(file io.Reader) ([]dto.SampleInput, error) {
@@ -1736,6 +1748,7 @@ func ParseSamplesFromTemplateExcel(file io.Reader) ([]dto.SampleInput, error) {
 	if err != nil {
 		return nil, errors.New("failed to read excel file")
 	}
+	defer f.Close()
 
 	sheetName := f.GetSheetName(0)
 	if sheetName == "" {
@@ -1779,7 +1792,6 @@ func ParseSamplesFromTemplateExcel(file io.Reader) ([]dto.SampleInput, error) {
 			Owner:          getCellValueByHeader(row, headerMap, []string{"owner", "pemilik", "pemilikihewan"}),
 			TestType:       getCellValueByHeader(row, headerMap, []string{"testtype", "test type", "jenis uji", "jenisuji", "tipepengujian"}),
 			LocationType:   getCellValueByHeader(row, headerMap, []string{"locationtype", "location type", "jenis lokasi"}),
-			LocationSmpl:   getCellValueByHeader(row, headerMap, []string{"locationsmpl", "lokasi sampel"}),
 			IsVaccinated:   getCellValueByHeader(row, headerMap, []string{"isvaccinated", "is vaccinated", "telah divaksin", "vaksinasi"}),
 			Volume:         getCellValueByHeader(row, headerMap, []string{"volume"}),
 			Condition:      getCellValueByHeader(row, headerMap, []string{"condition", "kondisi"}),
@@ -1795,6 +1807,10 @@ func ParseSamplesFromTemplateExcel(file io.Reader) ([]dto.SampleInput, error) {
 		}
 		if sample.SampleModel == "" {
 			return nil, fmt.Errorf("row %d: sample_model is required", rowIdx+1)
+		}
+		sample.LocationSmpl, err = sampleLocationFromRow(f, sheetName, rowIdx+1, row, headerMap)
+		if err != nil {
+			return nil, fmt.Errorf("row %d: %w", rowIdx+1, err)
 		}
 
 		if sample.ProductionDate != "" {

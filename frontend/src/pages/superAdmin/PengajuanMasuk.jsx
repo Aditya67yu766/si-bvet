@@ -1,18 +1,9 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { getAdminSubmissions, exportSubmissions } from "../../services/superAdminServices";
 import { apiFetch } from "../../services/api";
 import VerifiedSubmissionDeleteAction from "../../components/admin/VerifiedSubmissionDeleteAction";
-
-const STATUS_CONFIG = {
-  pending_verification: { label: "Menunggu Verifikasi", bg: "bg-yellow-100", text: "text-yellow-700", dot: "bg-yellow-500" },
-  approved:             { label: "Disetujui",            bg: "bg-orange-100", text: "text-orange-700", dot: "bg-orange-500" },
-  awaiting_payment:     { label: "Menunggu Pembayaran", bg: "bg-blue-100",   text: "text-blue-700",   dot: "bg-blue-500"   },
-  in_process:           { label: "Sedang Diproses",     bg: "bg-purple-100", text: "text-purple-700", dot: "bg-purple-500" },
-  processed:            { label: "Selesai Diproses",    bg: "bg-indigo-100", text: "text-indigo-700", dot: "bg-indigo-500" },
-  done:                 { label: "Selesai",             bg: "bg-green-100",  text: "text-green-700",  dot: "bg-green-500"  },
-  rejected:             { label: "Ditolak",             bg: "bg-red-100",    text: "text-red-600",    dot: "bg-red-500"    },
-};
+import BersihkanPengajuan from "./BersihkanPengajuan";
 
 const VERIF_CONFIG = {
   unverified: { label: "Belum Diverifikasi", bg: "bg-yellow-100", text: "text-yellow-700", dot: "bg-yellow-500" },
@@ -60,7 +51,11 @@ const PER_PAGE = 20;
 
 export default function PengajuanMasuk() {
   const navigate    = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const templateRef = useRef(null);
+
+  const activeTab = searchParams.get("tab") === "bersihkan" ? "bersihkan" : "masuk";
+  const [bersihkanRefreshKey, setBersihkanRefreshKey] = useState(0);
 
   // template
   const [uploadingTpl, setUploadingTpl] = useState(false);
@@ -85,8 +80,6 @@ export default function PengajuanMasuk() {
   const [exporting,    setExporting]    = useState(false);
   const [exportError,  setExportError]  = useState("");
 
-  useEffect(() => { fetchData(page); }, [page]);
-
   const fetchData = async (p = 1) => {
     setLoading(true); setError("");
     try {
@@ -100,6 +93,28 @@ export default function PengajuanMasuk() {
       setError(err.message ?? "Gagal memuat data pengajuan.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab !== "masuk") return;
+    const timer = setTimeout(() => { fetchData(page); }, 0);
+    return () => clearTimeout(timer);
+  }, [page, activeTab]);
+
+  const changeTab = (tab) => {
+    if (tab === "bersihkan") {
+      setSearchParams({ tab: "bersihkan" }, { replace: true });
+    } else {
+      setSearchParams({}, { replace: true });
+    }
+  };
+
+  const handleRefresh = () => {
+    if (activeTab === "bersihkan") {
+      setBersihkanRefreshKey(key => key + 1);
+    } else {
+      fetchData(page);
     }
   };
 
@@ -239,12 +254,14 @@ export default function PengajuanMasuk() {
           <div>
             <h1 className="text-xl font-bold text-[#233B6E]">Pengajuan Masuk</h1>
             <p className="text-xs text-gray-400 mt-0.5">
-              Tinjauan dan verifikasi pengajuan uji sampel dari pelanggan
+              {activeTab === "bersihkan"
+                ? "Hapus permanen pengajuan dengan pembayaran yang sudah terverifikasi (khusus superadmin)"
+                : "Tinjauan dan verifikasi pengajuan uji sampel dari pelanggan"}
             </p>
           </div>
           <div className="flex items-center gap-2">
 
-            <button onClick={() => fetchData(page)}
+            <button onClick={handleRefresh}
               className="flex items-center gap-1.5 text-xs font-semibold text-[#233B6E]
                 bg-[#EEF0F8] hover:bg-[#dde0f0] px-3 py-2 rounded-lg transition-colors">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
@@ -257,6 +274,51 @@ export default function PengajuanMasuk() {
           </div>
         </div>
 
+        <div className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-gray-200 bg-white p-1 shadow-sm">
+          <button
+            type="button"
+            onClick={() => changeTab("masuk")}
+            aria-pressed={activeTab === "masuk"}
+            className={`flex items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm
+              font-semibold transition-all focus-visible:outline-none focus-visible:ring-2
+              focus-visible:ring-[#233B6E]/30
+              ${activeTab === "masuk"
+                ? "bg-[#233B6E] text-white shadow-sm"
+                : "text-gray-500 hover:bg-[#EEF0F8] hover:text-[#233B6E]"}`}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+              strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 flex-shrink-0">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+              <line x1="8" y1="13" x2="16" y2="13"/>
+              <line x1="8" y1="17" x2="16" y2="17"/>
+            </svg>
+            Daftar Pengajuan
+          </button>
+          <button
+            type="button"
+            onClick={() => changeTab("bersihkan")}
+            aria-pressed={activeTab === "bersihkan"}
+            className={`flex items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm
+              font-semibold transition-all focus-visible:outline-none focus-visible:ring-2
+              focus-visible:ring-[#233B6E]/30
+              ${activeTab === "bersihkan"
+                ? "bg-[#233B6E] text-white shadow-sm"
+                : "text-gray-500 hover:bg-[#EEF0F8] hover:text-[#233B6E]"}`}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+              strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 flex-shrink-0">
+              <path d="M3 6h18"/>
+              <path d="M8 6V4h8v2"/>
+              <path d="m19 6-1 14H6L5 6"/>
+              <path d="M10 11v5M14 11v5"/>
+            </svg>
+            Bersihkan Pengajuan
+          </button>
+        </div>
+
+        {activeTab === "bersihkan" ? (
+          <BersihkanPengajuan embedded refreshKey={bersihkanRefreshKey} />
+        ) : (
+          <>
         {deleteNotice && (
           <div role="status" className={`rounded-xl border px-4 py-3 text-sm ${
             deleteNotice.cleanupPending
@@ -551,6 +613,8 @@ export default function PengajuanMasuk() {
             </div>
           </div>
         </div>
+          </>
+        )}
       </div>
 
       {tplSuccess && (

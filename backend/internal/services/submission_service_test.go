@@ -483,17 +483,16 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			rows, err := workbook.GetRows("SampleTemplate")
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
-			gomega.Expect(rows[0]).To(gomega.HaveLen(15))
-			gomega.Expect(rows[1]).To(gomega.HaveLen(15))
+			gomega.Expect(rows[0]).To(gomega.HaveLen(19))
+			gomega.Expect(rows[1]).To(gomega.HaveLen(19))
 			gomega.Expect(rows[1][5]).To(gomega.Equal("None"))
 			gomega.Expect(rows[1][6]).To(gomega.Equal("Tabung"))
 			gomega.Expect(rows[1][11]).To(gomega.Equal("9 - ELISA"))
-			gomega.Expect(rows[1][12]).To(gomega.Equal("Kandang 1"))
 			gomega.Expect(rows[1][13]).To(gomega.Equal("Ya"))
 
 			validations, err := workbook.GetDataValidations("SampleTemplate")
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
-			gomega.Expect(validations).To(gomega.HaveLen(1))
+			gomega.Expect(validations).To(gomega.HaveLen(5))
 			gomega.Expect(validations[0].Sqref).To(gomega.Equal("L2:L5000"))
 			gomega.Expect(validations[0].Formula1).To(gomega.Equal("SIBVETSelectedTestServices"))
 
@@ -593,6 +592,10 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 				"Lokasi Sampel",
 				"Telah Divaksin",
 				"Total Sampel",
+				"Provinsi Sampel",
+				"Kabupaten/Kota Sampel",
+				"Kecamatan Sampel",
+				"Desa/Kelurahan Sampel",
 			}))
 			gomega.Expect(rows[1][2]).To(gomega.Equal("Hewan/Manusia"))
 			gomega.Expect(rows[1][3]).To(gomega.Equal("Darah"))
@@ -617,7 +620,7 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 			gomega.Expect(validationTypeByRange["H2:H5000"]).To(gomega.Equal("list"))
 			gomega.Expect(validationTypeByRange["J2:J5000"]).To(gomega.Equal("list"))
 			gomega.Expect(validationTypeByRange["N2:N5000"]).To(gomega.Equal("list"))
-			gomega.Expect(validations).To(gomega.HaveLen(9))
+			gomega.Expect(validations).To(gomega.HaveLen(13))
 			for _, rangeWithoutDropdown := range []string{"A2:A5000", "I2:I5000", "K2:K5000", "M2:M5000", "O2:O5000"} {
 				gomega.Expect(validationTypeByRange).ToNot(gomega.HaveKey(rangeWithoutDropdown))
 			}
@@ -632,7 +635,7 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 			importedSamples, err := ParseSamplesFromTemplateExcel(bytes.NewReader(buf.Bytes()))
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			gomega.Expect(importedSamples).To(gomega.HaveLen(1))
-			gomega.Expect(importedSamples[0].LocationSmpl).To(gomega.Equal("Lampung"))
+			gomega.Expect(importedSamples[0].LocationSmpl).To(gomega.Equal("Lampung, Lampung Selatan, Jati Agung, Fajar Baru"))
 			gomega.Expect(importedSamples[0].TotalSample).To(gomega.Equal(int64(1)))
 
 			hasSampleModelName := false
@@ -668,9 +671,12 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			validations, err := workbook.GetDataValidations("SampleTemplate")
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
-			gomega.Expect(validations).To(gomega.BeEmpty())
+			gomega.Expect(validations).To(gomega.HaveLen(4))
 
-			// Pengguna mengetik lokasi sendiri, tanpa dropdown.
+			// Pengguna mengetik lokasi sendiri, tanpa mengisi dropdown wilayah.
+			for _, cell := range []string{"P2", "Q2", "R2", "S2"} {
+				gomega.Expect(workbook.SetCellStr("SampleTemplate", cell, "")).To(gomega.Succeed())
+			}
 			gomega.Expect(workbook.SetCellValue("SampleTemplate", "M2", "Desa Suka Maju")).To(gomega.Succeed())
 			typedTemplate := new(bytes.Buffer)
 			gomega.Expect(workbook.Write(typedTemplate)).To(gomega.Succeed())
@@ -679,7 +685,7 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			validations, err = reopened.GetDataValidations("SampleTemplate")
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
-			gomega.Expect(validations).To(gomega.BeEmpty())
+			gomega.Expect(validations).To(gomega.HaveLen(4))
 			gomega.Expect(reopened.GetCellValue("SampleTemplate", "M2")).To(gomega.Equal("Desa Suka Maju"))
 
 			importedSamples, err := ParseSamplesFromTemplateExcel(bytes.NewReader(typedTemplate.Bytes()))

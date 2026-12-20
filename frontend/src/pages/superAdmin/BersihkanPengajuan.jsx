@@ -60,7 +60,7 @@ const fmtDate = (value) => {
   return date.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" });
 };
 
-export default function BersihkanPengajuan() {
+export default function BersihkanPengajuan({ embedded = false, refreshKey = 0 } = {}) {
   const [submissions, setSubmissions] = useState([]);
   const [meta, setMeta] = useState({ page: 1, total: 0, total_pages: 1 });
   const [loading, setLoading] = useState(true);
@@ -90,7 +90,7 @@ export default function BersihkanPengajuan() {
   useEffect(() => {
     const timer = setTimeout(() => { fetchData(page); }, 0);
     return () => clearTimeout(timer);
-  }, [page]);
+  }, [page, refreshKey]);
 
   const handleSubmissionDeleted = (id, message, cleanupPending) => {
     setSubmissions(current => current.filter(submission => submission.id !== id));
@@ -127,27 +127,29 @@ export default function BersihkanPengajuan() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-[#233B6E]">Bersihkan Pengajuan</h1>
-          <p className="text-xs text-gray-400 mt-0.5">
-            Hapus permanen pengajuan sampel yang pembayarannya sudah terverifikasi (khusus superadmin)
-          </p>
+      {!embedded && (
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h1 className="text-xl font-bold text-[#233B6E]">Bersihkan Pengajuan</h1>
+            <p className="text-xs text-gray-400 mt-0.5">
+              Hapus permanen pengajuan sampel yang pembayarannya sudah terverifikasi (khusus superadmin)
+            </p>
+          </div>
+          <button onClick={() => fetchData(page)}
+            className="flex items-center gap-1.5 text-xs font-semibold text-[#233B6E]
+              bg-[#EEF0F8] hover:bg-[#dde0f0] px-3 py-2 rounded-lg transition-colors">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+              strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5">
+              <polyline points="23 4 23 10 17 10" />
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+            </svg>
+            Refresh
+          </button>
         </div>
-        <button onClick={() => fetchData(page)}
-          className="flex items-center gap-1.5 text-xs font-semibold text-[#233B6E]
-            bg-[#EEF0F8] hover:bg-[#dde0f0] px-3 py-2 rounded-lg transition-colors">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
-            strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5">
-            <polyline points="23 4 23 10 17 10" />
-            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-          </svg>
-          Refresh
-        </button>
-      </div>
+      )}
 
       <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-800">
-        Menu ini menampilkan pengajuan sampel dengan tagihan berstatus <strong>LUNAS</strong> (pembayaran sudah
+        Tab ini menampilkan pengajuan sampel dengan tagihan berstatus <strong>LUNAS</strong> (pembayaran sudah
         diverifikasi). Penghapusan bersifat permanen dan ikut membersihkan sampel, jenis uji, tagihan, LHU,
         lampiran, serta seluruh berkas terkait. Setiap penghapusan wajib menyertakan alasan dan password superadmin
         dan akan tercatat di log aktivitas.
