@@ -354,7 +354,7 @@ func (h *SubmissionHandler) DeleteVerifiedSubmission(c *gin.Context) {
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			utils.ErrorResponse(c, http.StatusNotFound, "Pengajuan tidak ditemukan.")
 		case errors.Is(err, repositories.ErrSubmissionNotVerified):
-			utils.ErrorResponse(c, http.StatusConflict, "Hanya pengajuan yang sudah diverifikasi yang dapat dihapus.")
+			utils.ErrorResponse(c, http.StatusConflict, "Hanya pengajuan yang sudah diverifikasi atau ditolak yang dapat dihapus.")
 		case errors.Is(err, repositories.ErrSubmissionHasPaidBilling):
 			utils.ErrorResponse(c, http.StatusConflict, "Pengajuan memiliki tagihan yang sudah dibayar sehingga tidak dapat dihapus.")
 		case errors.Is(err, repositories.ErrSubmissionFilesShared):
@@ -449,7 +449,7 @@ func (h *SubmissionHandler) DeletePaidSubmission(c *gin.Context) {
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			utils.ErrorResponse(c, http.StatusNotFound, "Pengajuan tidak ditemukan.")
 		case errors.Is(err, repositories.ErrSubmissionNotVerified):
-			utils.ErrorResponse(c, http.StatusConflict, "Hanya pengajuan yang sudah diverifikasi yang dapat dihapus.")
+			utils.ErrorResponse(c, http.StatusConflict, "Hanya pengajuan yang sudah diverifikasi atau ditolak yang dapat dihapus.")
 		case errors.Is(err, repositories.ErrSubmissionPaymentNotVerified):
 			utils.ErrorResponse(c, http.StatusConflict, "Pengajuan belum memiliki pembayaran yang terverifikasi sehingga tidak dapat dihapus dari menu ini.")
 		case errors.Is(err, repositories.ErrSubmissionFilesShared):

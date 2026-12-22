@@ -1,8 +1,6 @@
 import { useState, useRef } from "react";
-import { Link } from "react-router-dom";
-import logo from "../assets/logo.png";
-
-const API_BASE = import.meta.env.VITE_API_URL ?? "http://localhost:8080/api";
+import { Link, useNavigate } from "react-router-dom";
+import { apiFetch } from "../services/api";
 
 function Field({ label, required = true, children }) {
   return (
@@ -39,6 +37,7 @@ function TextAreaSection({ label, value, onChange, placeholder }) {
 }
 
 export default function PengaduanPublik() {
+  const navigate = useNavigate();
   const [form, setForm] = useState({
     fullname: "", email: "", id_number: "", phone: "",
     date_of_complaint: "", subjects: "", description: "", suggestion: "",
@@ -47,7 +46,6 @@ export default function PengaduanPublik() {
   const [agreed, setAgreed]         = useState(false);
   const [loading, setLoading]       = useState(false);
   const [error, setError]           = useState("");
-  const [success, setSuccess]       = useState(false);
   const fileRef                     = useRef();
 
   const set = (key) => (e) => setForm(p => ({ ...p, [key]: e.target.value }));
@@ -83,7 +81,7 @@ export default function PengaduanPublik() {
       fd.append("date_of_complaint", form.date_of_complaint);
       if (attachment) fd.append("attachment", attachment);
 
-      const res = await fetch(`${API_BASE}/complaints`, {
+      const res = await apiFetch("/customer/complaints", {
         method: "POST",
         body:   fd,
       });
@@ -92,7 +90,10 @@ export default function PengaduanPublik() {
         const d = await res.json().catch(() => ({}));
         throw new Error(d.error ?? d.message ?? "Gagal mengirim pengaduan.");
       }
-      setSuccess(true);
+      navigate("/customer/pengaduan/riwayat", {
+        replace: true,
+        state: { successMessage: "Pengaduan berhasil diajukan." },
+      });
     } catch (err) {
       setError(err.message ?? "Terjadi kesalahan. Coba lagi.");
     } finally {
@@ -100,73 +101,12 @@ export default function PengaduanPublik() {
     }
   };
 
-  const resetForm = () => {
-    setSuccess(false);
-    setForm({ fullname:"", email:"", id_number:"", phone:"", date_of_complaint:"", subjects:"", description:"", suggestion:"" });
-    setAttachment(null);
-    setAgreed(false);
-    setError("");
-  };
-
-  const PageHeader = () => (
-    <div className="bg-[#233B6E] h-[68px] flex items-center px-5 sm:px-8">
-      <div className="w-full flex items-center">
-        <Link to="/" className="flex items-center gap-3">
-          <img src={logo} alt="SI-BVET" className="h-10 w-auto object-contain" />
-          <div className="flex flex-col leading-tight">
-            <span className="text-white font-bold text-sm">SI-BVET Lampung</span>
-            <span className="text-white/55 text-[10px]">Laboratorium Balai Veteriner Lampung</span>
-          </div>
-        </Link>
-      </div>
-    </div>
-  );
-
-  if (success) {
-    return (
-      <div className="min-h-screen bg-[#F0F2F8]">
-        <PageHeader />
-        <div className="max-w-4xl mx-auto px-5 sm:px-8 py-10">
-          <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-12 text-center">
-            <div className="w-16 h-16 bg-green-100 rounded-full flex items-center
-              justify-center mx-auto mb-5">
-              <svg viewBox="0 0 24 24" fill="none" stroke="#16a34a" strokeWidth="2.5"
-                strokeLinecap="round" strokeLinejoin="round" className="w-8 h-8">
-                <path d="M20 6L9 17l-5-5"/>
-              </svg>
-            </div>
-            <h2 className="text-xl font-bold text-[#233B6E] mb-2">
-              Pengaduan Terkirim!
-            </h2>
-            <p className="text-sm text-gray-500 mb-8 leading-relaxed">
-              Pengaduan Anda telah berhasil dikirim.<br />
-              Tim kami akan segera menindaklanjuti melalui email yang Anda berikan.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-3 justify-center">
-              <button onClick={resetForm}
-                className="bg-[#233B6E] hover:bg-[#1a2d56] text-white font-bold
-                  px-8 py-3 rounded-xl transition-all">
-                Buat Pengaduan Baru
-              </button>
-              <Link to="/"
-                className="border border-[#233B6E]/30 hover:bg-[#EEF0F8] text-[#233B6E] font-bold
-                  px-8 py-3 rounded-xl transition-all text-center">
-                Kembali ke Beranda
-              </Link>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="min-h-screen bg-[#F0F2F8]">
-      <PageHeader />
-      <div className="max-w-4xl mx-auto px-5 sm:px-8 py-8 space-y-5">
+    <div className="max-w-4xl mx-auto py-3">
+      <div className="space-y-5">
 
         <div className="flex items-center gap-3">
-          <Link to="/"
+          <Link to="/customer/beranda"
             className="p-2 rounded-lg hover:bg-[#EEF0F8] text-[#233B6E] transition-colors flex-shrink-0">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"
               strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">

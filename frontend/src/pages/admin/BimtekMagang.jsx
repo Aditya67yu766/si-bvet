@@ -683,30 +683,37 @@ export default function BimtekMagangApplications() {
                                     className="inline-flex rounded-lg bg-[#233B6E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1a2d56]">
                                     Kelola e-billing dan pembayaran
                                   </Link>
-                                  <textarea value={reviewNotes[application.id] ?? ""}
-                                    onChange={(event) => setReviewNotes((current) => ({
-                                      ...current,
-                                      [application.id]: event.target.value,
-                                    }))}
-                                    maxLength={2000}
-                                    placeholder="Alasan jika berkas tidak terverifikasi"
-                                    className="w-full rounded-lg border border-gray-300 p-2 text-xs focus:border-[#415F9D] focus:outline-none" />
-                                  <button type="button" disabled={actioning === `${application.id}-review`}
+                                  <label className="block text-xs font-semibold text-[#233B6E]">
+                                    Alasan penolakan <span className="font-normal text-gray-500">(wajib diisi jika menolak)</span>
+                                    <textarea value={reviewNotes[application.id] ?? ""}
+                                      onChange={(event) => setReviewNotes((current) => ({
+                                        ...current,
+                                        [application.id]: event.target.value,
+                                      }))}
+                                      maxLength={2000}
+                                      placeholder="Contoh: proposal belum ditandatangani atau dokumen tidak sesuai persyaratan."
+                                      className="mt-1 w-full rounded-lg border border-gray-300 p-2 text-xs font-normal focus:border-[#415F9D] focus:outline-none" />
+                                  </label>
+                                  <button type="button"
+                                    disabled={actioning === `${application.id}-review` || !(reviewNotes[application.id] ?? "").trim()}
                                     onClick={() => reviewApplication(application, false)}
-                                    className="rounded-lg bg-[#F5C400] px-3 py-2 text-xs font-semibold text-[#233B6E] hover:bg-[#e0b300] disabled:opacity-50">
+                                    className="rounded-lg bg-[#F5C400] px-3 py-2 text-xs font-semibold text-[#233B6E] hover:bg-[#e0b300] disabled:cursor-not-allowed disabled:opacity-50">
                                     Tidak Terverifikasi
                                   </button>
                                 </div>
                               ) : (
                                 <div className="space-y-2">
-                                  <textarea value={reviewNotes[application.id] ?? ""}
-                                    onChange={(event) => setReviewNotes((current) => ({
-                                      ...current,
-                                      [application.id]: event.target.value,
-                                    }))}
-                                    maxLength={2000}
-                                    placeholder="Alasan jika berkas tidak terverifikasi"
-                                    className="w-full rounded-lg border border-gray-300 p-2 text-xs focus:border-[#415F9D] focus:outline-none" />
+                                  <label className="block text-xs font-semibold text-[#233B6E]">
+                                    Alasan penolakan <span className="font-normal text-gray-500">(wajib diisi jika menolak)</span>
+                                    <textarea value={reviewNotes[application.id] ?? ""}
+                                      onChange={(event) => setReviewNotes((current) => ({
+                                        ...current,
+                                        [application.id]: event.target.value,
+                                      }))}
+                                      maxLength={2000}
+                                      placeholder="Contoh: proposal belum ditandatangani atau dokumen tidak sesuai persyaratan."
+                                      className="mt-1 w-full rounded-lg border border-gray-300 p-2 text-xs font-normal focus:border-[#415F9D] focus:outline-none" />
+                                  </label>
                                   <label className="block text-xs font-semibold text-[#233B6E]">
                                     Surat balasan PDF (wajib saat verifikasi)
                                     <input type="file" accept=".pdf,application/pdf"
@@ -723,9 +730,10 @@ export default function BimtekMagangApplications() {
                                       className="rounded-lg bg-[#233B6E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1a2d56] disabled:opacity-50">
                                       Verifikasi
                                     </button>
-                                    <button type="button" disabled={actioning === `${application.id}-review`}
+                                    <button type="button"
+                                      disabled={actioning === `${application.id}-review` || !(reviewNotes[application.id] ?? "").trim()}
                                       onClick={() => reviewApplication(application, false)}
-                                      className="rounded-lg bg-[#F5C400] px-3 py-2 text-xs font-semibold text-[#233B6E] hover:bg-[#e0b300] disabled:opacity-50">
+                                      className="rounded-lg bg-[#F5C400] px-3 py-2 text-xs font-semibold text-[#233B6E] hover:bg-[#e0b300] disabled:cursor-not-allowed disabled:opacity-50">
                                       Tidak Terverifikasi
                                     </button>
                                   </div>

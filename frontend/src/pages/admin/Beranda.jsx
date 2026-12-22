@@ -135,7 +135,7 @@ function DonutChart({ value = 0, total = 0, color = "#F59E0B", size = 64 }) {
 ​
 function StatCard({ label, value, total, color, loading, size = 64, dense = false }) {
   return (
-    <div className={`bg-gradient-to-br from-[#233B6E] to-[#2d4d8f] rounded-xl flex items-center justify-between shadow-sm min-w-0 ${dense ? "p-3" : "p-4"}`}>
+    <div className={`bg-gradient-to-br from-[#233B6E] to-[#2d4d8f] rounded-xl flex items-center justify-between shadow-sm min-w-0 cursor-default ${dense ? "p-3" : "p-4"}`}>
       <p className={`font-semibold text-white leading-snug ${dense ? "text-xs" : "text-sm max-w-[110px]"}`}>{label}</p>
       {loading
         ? <div style={{ width: size, height: size }} className="rounded-full bg-white/10 animate-pulse flex-shrink-0" />
@@ -309,7 +309,9 @@ export default function AdminBeranda() {
   const complaintStats = useMemo(() => {
     const list = complaints.filter((c) => matcher(getDate(c)));
     const belum = list.filter((c) => c.status !== "resolved" && !c.admin_response).length;
-    return { total: list.length, belum };
+    const puas = list.filter((c) => c.customer_satisfaction === "puas").length;
+    const tidakPuas = list.filter((c) => c.customer_satisfaction === "tidak_puas").length;
+    return { total: list.length, belum, puas, tidakPuas };
   }, [complaints, matcher]);
 ​
   const penilaian = useMemo(() => {
@@ -365,6 +367,8 @@ export default function AdminBeranda() {
               <StatCard label="Total Pengaduan" value={complaintStats.total} total={Math.max(complaintStats.total, 1)} color="#A78BFA" loading={loading} size={46} dense />
               <StatCard label="Belum Ditanggapi" value={complaintStats.belum} total={Math.max(complaintStats.total, 1)} color="#F97316" loading={loading} size={46} dense />
               <StatCard label="Sudah Ditanggapi" value={complaintStats.total - complaintStats.belum} total={Math.max(complaintStats.total, 1)} color="#22C55E" loading={loading} size={46} dense />
+              <StatCard label="Puas" value={complaintStats.puas} total={Math.max(complaintStats.total, 1)} color="#22C55E" loading={loading} size={46} dense />
+              <StatCard label="Tidak Puas" value={complaintStats.tidakPuas} total={Math.max(complaintStats.total, 1)} color="#EF4444" loading={loading} size={46} dense />
             </div>
           </SectionCard>
 ​

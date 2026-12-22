@@ -59,6 +59,7 @@ export default function BimtekMagangBilling() {
   const [loading, setLoading] = useState(true);
   const [actioning, setActioning] = useState("");
   const [paymentReview, setPaymentReview] = useState(null);
+  const [rejectionReason, setRejectionReason] = useState("");
 
   const loadApplications = useCallback(async () => {
     try {
@@ -154,6 +155,11 @@ export default function BimtekMagangBilling() {
   const reviewPayment = async () => {
     if (!paymentReview) return;
     const { application, verified } = paymentReview;
+    const reason = rejectionReason.trim();
+    if (!verified && !reason) {
+      setError("Isi alasan penolakan pembayaran terlebih dahulu.");
+      return;
+    }
     const action = verified ? "memverifikasi" : "menolak";
     setActioning(`${application.id}-payment`);
     setError("");
@@ -161,17 +167,19 @@ export default function BimtekMagangBilling() {
     try {
       const response = verified
         ? await verifyBimtekMagangPayment(application.id)
-        : await rejectBimtekMagangPayment(application.id);
+        : await rejectBimtekMagangPayment(application.id, { reason });
       const json = await response.json();
       if (!response.ok) throw new Error(json.error ?? `Gagal ${action} pembayaran.`);
       setSuccess(verified
         ? "Pembayaran berhasil diverifikasi."
         : "Bukti pembayaran ditolak. Pelanggan dapat mengunggah bukti yang benar.");
       setPaymentReview(null);
+      setRejectionReason("");
       await loadApplications();
     } catch (actionError) {
       setError(actionError.message ?? `Gagal ${action} pembayaran.`);
       setPaymentReview(null);
+      setRejectionReason("");
     } finally {
       setActioning("");
     }
@@ -326,7 +334,10 @@ export default function BimtekMagangBilling() {
                             <button
                               type="button"
                               disabled={actioning === `${application.id}-payment`}
-                              onClick={() => setPaymentReview({ application, verified: false })}
+                              onClick={() => {
+                                setRejectionReason("");
+                                setPaymentReview({ application, verified: false });
+                              }}
                               className="rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
                             >
                               Tolak pembayaran
@@ -339,6 +350,11 @@ export default function BimtekMagangBilling() {
                               : billing.payment_status === "paid"
                                 ? "Pembayaran telah diverifikasi."
                                 : "Menunggu pelanggan membayar dan mengunggah bukti."}
+                          </p>
+                        )}
+                        {billing.payment_status === "rejected" && billing.payment_rejection_reason && (
+                          <p className="mt-2 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-xs leading-5 text-red-700">
+                            Alasan penolakan: {billing.payment_rejection_reason}
                           </p>
                         )}
                       </div>
@@ -415,19 +431,41 @@ export default function BimtekMagangBilling() {
                   </p>
                 </div>
               </div>
+              {!paymentReview.verified && (
+                <label className="block text-sm font-semibold text-gray-700">
+                  Alasan penolakan <span className="text-red-500">*</span>
+                  <textarea
+                    value={rejectionReason}
+                    onChange={(event) => setRejectionReason(event.target.value)}
+                    maxLength={2000}
+                    required
+                    rows={3}
+                    autoFocus
+                    placeholder="Contoh: nominal transfer tidak sesuai dengan tagihan atau bukti pembayaran tidak terbaca."
+                    className="mt-1 w-full rounded-lg border border-gray-300 p-3 text-sm font-normal focus:border-[#415F9D] focus:outline-none focus:ring-2 focus:ring-[#415F9D]/20"
+                  />
+                  <span className="mt-1 block text-xs font-normal text-gray-500">
+                    Alasan ini akan ditampilkan kepada pelanggan agar dapat memperbaiki bukti pembayaran.
+                  </span>
+                </label>
+              )}
               <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                 <button
                   type="button"
                   disabled={actioning === `${paymentReview.application.id}-payment`}
-                  onClick={() => setPaymentReview(null)}
+                  onClick={() => {
+                    setPaymentReview(null);
+                    setRejectionReason("");
+                  }}
                   className="rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
                 >
                   Batal
                 </button>
                 <button
                   type="button"
-                  autoFocus
-                  disabled={actioning === `${paymentReview.application.id}-payment`}
+                  autoFocus={paymentReview.verified}
+                  disabled={actioning === `${paymentReview.application.id}-payment`
+                    || (!paymentReview.verified && !rejectionReason.trim())}
                   onClick={reviewPayment}
                   className={`rounded-lg px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50 ${
                     paymentReview.verified ? "bg-green-700 hover:bg-green-800" : "bg-red-700 hover:bg-red-800"

@@ -14,7 +14,8 @@ func BimtekMagangDurationDays(startDate, endDate time.Time) int {
 	end := time.Date(endDate.Year(), endDate.Month(), endDate.Day(), 0, 0, 0, 0, time.UTC)
 	durationDays := 0
 	for day := start; !day.After(end); day = day.AddDate(0, 0, 1) {
-		if day.Weekday() != time.Saturday && day.Weekday() != time.Sunday {
+		if day.Weekday() != time.Saturday && day.Weekday() != time.Sunday &&
+			!isIndonesianPublicHoliday(day) {
 			durationDays++
 		}
 	}
@@ -81,8 +82,15 @@ func VerifyBimtekMagangPayment(applicationID uint) error {
 	return repositories.VerifyBimtekMagangPayment(applicationID, time.Now())
 }
 
-func RejectBimtekMagangPayment(applicationID uint) error {
-	return repositories.RejectBimtekMagangPayment(applicationID)
+func RejectBimtekMagangPayment(applicationID uint, reason string) error {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return errors.New("alasan penolakan pembayaran wajib diisi")
+	}
+	if len(reason) > 2000 {
+		return errors.New("alasan penolakan pembayaran maksimal 2.000 karakter")
+	}
+	return repositories.RejectBimtekMagangPayment(applicationID, reason)
 }
 
 func GetBimtekMagangPaymentProof(applicationID uint) (string, error) {

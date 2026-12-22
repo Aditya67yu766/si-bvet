@@ -22,6 +22,17 @@ func TestReviewBimtekMagangApplicationRequiresReplyLetterWhenVerified(t *testing
 	}
 }
 
+func TestRejectBimtekMagangPaymentRequiresReason(t *testing.T) {
+	for _, reason := range []string{"", "   "} {
+		if err := RejectBimtekMagangPayment(1, reason); err == nil {
+			t.Fatalf("expected reason %q to be rejected", reason)
+		}
+	}
+	if err := RejectBimtekMagangPayment(1, strings.Repeat("x", 2001)); err == nil {
+		t.Fatal("expected an overlong rejection reason to be rejected")
+	}
+}
+
 func TestBimtekMagangTariff(t *testing.T) {
 	tests := []struct {
 		days     int
@@ -64,6 +75,10 @@ func TestBimtekMagangDurationDaysExcludesWeekends(t *testing.T) {
 		{name: "weekend only", start: "2026-11-21", end: "2026-11-22", expected: 0},
 		{name: "single weekday", start: "2026-11-20", end: "2026-11-20", expected: 1},
 		{name: "range ending before start", start: "2026-11-23", end: "2026-11-22", expected: 0},
+		{name: "national holiday on a weekday", start: "2026-05-01", end: "2026-05-04", expected: 1},
+		{name: "national holidays and joint leave", start: "2026-03-16", end: "2026-03-24", expected: 2},
+		{name: "range containing only 2027 holidays and weekends", start: "2027-03-08", end: "2027-03-15", expected: 0},
+		{name: "weekday after joint leave", start: "2027-03-16", end: "2027-03-17", expected: 2},
 	}
 
 	for _, test := range tests {

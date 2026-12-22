@@ -180,21 +180,26 @@
           }
         },
         {
-          "name": "Create Complaint (Public)",
+          "name": "Create Complaint (Customer)",
           "request": {
             "method": "POST",
-            "header": [],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_customer}}"
+              }
+            ],
             "body": {
               "mode": "formdata",
               "formdata": [
                 {
                   "key": "fullname",
-                  "value": "Nama Pelapor Publik",
+                  "value": "Nama Pelanggan",
                   "type": "text"
                 },
                 {
                   "key": "email",
-                  "value": "pelapor.publik@example.com",
+                  "value": "pelanggan@example.com",
                   "type": "text"
                 },
                 {
@@ -221,8 +226,8 @@
                 { "key": "attachment", "type": "file", "src": [] }
               ]
             },
-            "url": "{{base_url}}/complaints",
-            "description": "Buat complaint baru (publik, tidak perlu login). Field `attachment` opsional. Field `suggestion` berisi subjek/saran, `description` berisi uraian."
+            "url": "{{base_url}}/customer/complaints",
+            "description": "Buat complaint baru sebagai pelanggan yang sudah login. Field `attachment` opsional. Field `suggestion` berisi subjek/saran, `description` berisi uraian."
           }
         },
         {

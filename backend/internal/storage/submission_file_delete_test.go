@@ -74,6 +74,51 @@ func TestLocalDocumentStorageRejectsFilesOutsideSubmissionDirectories(t *testing
 	}
 }
 
+func TestLocalDocumentStorageDeletesOnlyComplaintAttachments(t *testing.T) {
+	baseDir := t.TempDir()
+	documentStorage := NewLocalDocumentStorage(baseDir)
+	complaintFile := filepath.Join(baseDir, "complaints", "complaint.pdf")
+	if err := os.MkdirAll(filepath.Dir(complaintFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(complaintFile, []byte("complaint"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := documentStorage.DeleteComplaintAttachment(context.Background(), "/uploads/complaints/complaint.pdf"); err != nil {
+		t.Fatalf("delete complaint attachment: %v", err)
+	}
+	if _, err := os.Stat(complaintFile); !os.IsNotExist(err) {
+		t.Fatalf("expected complaint attachment to be deleted, stat error = %v", err)
+	}
+
+	for _, location := range []string{
+		"/uploads/submission-attachments/attachment.pdf",
+		"/uploads/complaints/../submission-attachments/attachment.pdf",
+		"https://storage.example/complaints/attachment.pdf",
+	} {
+		if err := documentStorage.DeleteComplaintAttachment(context.Background(), location); err == nil {
+			t.Errorf("expected unsafe complaint attachment location %q to be rejected", location)
+		}
+	}
+}
+
+func TestIsComplaintObjectNameRestrictsStorageDirectory(t *testing.T) {
+	if !isComplaintObjectName("complaints/attachment.pdf") {
+		t.Fatal("expected complaint attachment path to be accepted")
+	}
+	for _, name := range []string{
+		"submission-attachments/attachment.pdf",
+		"complaints/../submission-attachments/attachment.pdf",
+		"/complaints/attachment.pdf",
+		"complaints/",
+	} {
+		if isComplaintObjectName(name) {
+			t.Errorf("expected out-of-scope path %q to be rejected", name)
+		}
+	}
+}
+
 func TestIsSubmissionObjectNameRestrictsStorageDirectories(t *testing.T) {
 	for _, name := range []string{
 		"submission-attachments/customer.pdf",

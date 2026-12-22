@@ -2,16 +2,9 @@ import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { getAdminSubmissions, exportSubmissions } from "../../services/adminServices";
 import VerifiedSubmissionDeleteAction from "../../components/admin/VerifiedSubmissionDeleteAction";
-
-const STATUS_CONFIG = {
-  pending_verification: { label: "Menunggu Verifikasi", bg: "bg-yellow-100", text: "text-yellow-700", dot: "bg-yellow-500" },
-  approved:             { label: "Disetujui",            bg: "bg-orange-100", text: "text-orange-700", dot: "bg-orange-500" },
-  awaiting_payment:     { label: "Menunggu Pembayaran", bg: "bg-blue-100",   text: "text-blue-700",   dot: "bg-blue-500"   },
-  in_process:           { label: "Sedang Diproses",     bg: "bg-purple-100", text: "text-purple-700", dot: "bg-purple-500" },
-  processed:            { label: "Selesai Diproses",    bg: "bg-indigo-100", text: "text-indigo-700", dot: "bg-indigo-500" },
-  done:                 { label: "Selesai",             bg: "bg-green-100",  text: "text-green-700",  dot: "bg-green-500"  },
-  rejected:             { label: "Ditolak",             bg: "bg-red-100",    text: "text-red-600",    dot: "bg-red-500"    },
-};
+import ExportDropdownButton from "../../components/admin/ExportDropdownButton";
+import ExportNoticeToast from "../../components/admin/ExportNoticeToast";
+import { downloadExportResponse } from "../../utils/submissionExport";
 
 const VERIF_CONFIG = {
   unverified: { label: "Belum Diverifikasi", bg: "bg-yellow-100", text: "text-yellow-700", dot: "bg-yellow-500" },
@@ -76,12 +69,18 @@ export default function PengajuanMasuk() {
   const [sort, setSort] = useState("terbaru");
 
   // Button pilih & expor
-  const [selectMode,  setSelectMode]  = useState(false);
-  const [selectedIds, setSelectedIds] = useState(() => new Set());
-  const [exporting,   setExporting]   = useState(false);
-  const [exportError, setExportError] = useState("");
+  const [selectMode,     setSelectMode]     = useState(false);
+  const [selectedIds,    setSelectedIds]    = useState(() => new Set());
+  const [exportingMode,  setExportingMode]  = useState(null); // "all" | "selected" | null
+  const [exportNotice,   setExportNotice]   = useState(null);
+  const [exportingId,    setExportingId]    = useState(null);
+  const exporting = exportingMode !== null;
 
-  useEffect(() => { fetchData(page); }, [page]);
+  useEffect(() => {
+    if (!exportNotice || exportNotice.type !== "success") return undefined;
+    const timer = window.setTimeout(() => setExportNotice(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [exportNotice]);
 
   const fetchData = async (p = 1) => {
     setLoading(true); setError("");
@@ -98,6 +97,11 @@ export default function PengajuanMasuk() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => { fetchData(page); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [page]);
 
   // Filter search & status
   const filtered = useMemo(() => {
@@ -127,13 +131,6 @@ export default function PengajuanMasuk() {
     return map;
   }, [submissions]);
 
-  const fmt = (iso) => {
-    if (!iso) return "-";
-    return new Date(iso).toLocaleDateString("id-ID", {
-      day: "2-digit", month: "short", year: "numeric",
-    });
-  };
-
   const toggleSelectOne = (id) => {
     setSelectedIds(prev => {
       const next = new Set(prev);
@@ -156,47 +153,62 @@ export default function PengajuanMasuk() {
     });
   };
 
-  const openSelectMode = () => { setSelectMode(true); setExportError(""); };
+  const openSelectMode = () => setSelectMode(true);
   const closeSelectMode = () => {
     setSelectMode(false);
     setSelectedIds(new Set());
-    setExportError("");
   };
 
-  // Expor ke Excel 
+  // Ekspor ke Excel
   const handleExport = async (mode) => {
-    const payload = mode === "all"
-      ? { export_all: true }
-      : { export_all: false, submission_ids: Array.from(selectedIds) };
+    if (exporting) return;
 
-    if (mode === "selected" && payload.submission_ids.length === 0) {
-      setExportError("Pilih minimal 1 pengajuan untuk diekspor.");
+    const ids = Array.from(selectedIds);
+    if (mode === "selected" && ids.length === 0) {
+      setExportNotice({ type: "error", message: "Pilih minimal 1 pengajuan untuk diekspor." });
       return;
     }
-    
-    setExporting(true); setExportError("");
+
+    const payload = mode === "all"
+      ? { export_all: true }
+      : { export_all: false, submission_ids: ids };
+
+    setExportingMode(mode);
+    setExportNotice(null);
     try {
       const res = await exportSubmissions(payload);
-      if (!res.ok) {
-        let msg = "Gagal mengekspor data.";
-        try { const json = await res.json(); msg = json.error ?? json.message ?? msg; } catch { /* noop */ }
-        throw new Error(msg);
-      }
-      const blob = await res.blob();
-      const disposition = res.headers.get("Content-Disposition") ?? "";
-      const match = disposition.match(/filename="?([^"]+)"?/);
-      const filename = match ? match[1] : `pengajuan_export_${Date.now()}.xlsx`;
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = filename;
-      document.body.appendChild(a); a.click(); a.remove();
-      window.URL.revokeObjectURL(url);
-
+      const fallbackName = `pengajuan_export_${Date.now()}.xlsx`;
+      const filename = await downloadExportResponse(res, fallbackName, "Gagal mengekspor data.");
+      setExportNotice({
+        type: "success",
+        message: mode === "all"
+          ? `Berhasil mengekspor semua pengajuan ke Excel (${filename}).`
+          : `Berhasil mengekspor ${ids.length} pengajuan ke Excel (${filename}).`,
+      });
       closeSelectMode();
     } catch (err) {
-      setExportError(err.message ?? "Gagal mengekspor data.");
+      setExportNotice({ type: "error", message: err.message ?? "Gagal mengekspor data." });
     } finally {
-      setExporting(false);
+      setExportingMode(null);
+    }
+  };
+
+  const handleExportOne = async (submission) => {
+    if (exportingId !== null) return;
+    setExportingId(submission.id);
+    setExportNotice(null);
+    try {
+      const res = await exportSubmissions({ export_all: false, submission_ids: [submission.id] });
+      const fallbackName = `pengajuan_${submission.no_ticket ?? submission.id}.xlsx`;
+      const filename = await downloadExportResponse(res, fallbackName, "Gagal mengekspor pengajuan.");
+      setExportNotice({
+        type: "success",
+        message: `Berhasil mengekspor pengajuan ${submission.no_ticket ?? `#${submission.id}`} (${filename}).`,
+      });
+    } catch (err) {
+      setExportNotice({ type: "error", message: err.message ?? "Gagal mengekspor pengajuan." });
+    } finally {
+      setExportingId(null);
     }
   };
 
@@ -250,16 +262,6 @@ export default function PengajuanMasuk() {
               Tutup
             </button>
           </div>
-        </div>
-      )}
-
-      {/* Error expor */}
-      {exportError && (
-        <div className="bg-red-50 border border-red-200 text-red-600 text-sm
-          rounded-xl px-4 py-3 flex items-center justify-between">
-          {exportError}
-          <button onClick={() => setExportError("")}
-            className="text-xs font-semibold hover:underline ml-4">Tutup</button>
         </div>
       )}
 
@@ -371,53 +373,63 @@ export default function PengajuanMasuk() {
               </div>
             </div>
             {!selectMode && (
-              <button onClick={openSelectMode}
-                className="flex items-center gap-1.5 text-xs font-semibold text-[#233B6E]
-                  bg-[#EEF0F8] hover:bg-[#dde0f0] px-3 py-2 rounded-lg transition-colors">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
-                  strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                  <polyline points="7 10 12 15 17 10"/>
-                  <line x1="12" y1="15" x2="12" y2="3"/>
-                </svg>
-                Export
-              </button>
+              <ExportDropdownButton
+                exporting={exporting}
+                onExportAll={() => handleExport("all")}
+                onSelectRows={openSelectMode}
+              />
             )}
           </div>
         </div>
 
         {selectMode && (
-          <div className="px-4 py-3 border-b border-gray-100 bg-[#EEF0F8]
-            flex items-center justify-between flex-wrap gap-3">
-            <label className="flex items-center gap-2 text-xs font-semibold
-              text-[#233B6E] cursor-pointer">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#233B6E]/10
+            bg-[#EEF0F8] px-4 py-3">
+            <label className="flex items-center gap-2 text-xs font-semibold text-[#233B6E] cursor-pointer select-none">
               <input type="checkbox"
                 checked={allVisibleSelected}
                 onChange={toggleSelectAllVisible}
                 className="w-4 h-4 rounded border-gray-300 accent-[#233B6E] cursor-pointer" />
               Pilih Semua di Halaman Ini
-              <span className="font-normal text-gray-500">· {selectedIds.size} dipilih</span>
+              <span className="rounded-full bg-[#233B6E]/10 px-2 py-0.5 font-bold text-[#233B6E]">
+                {selectedIds.size} dipilih
+              </span>
             </label>
-            <div className="flex items-center gap-2">
-              <button onClick={() => handleExport("selected")}
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => handleExport("selected")}
                 disabled={exporting || selectedIds.size === 0}
-                className="flex items-center gap-1.5 text-xs font-semibold text-white
-                  bg-[#233B6E] hover:bg-[#1a2d56] px-3 py-2 rounded-lg transition-colors
-                  disabled:opacity-40 disabled:cursor-not-allowed">
-                {exporting && <Spinner />}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#233B6E]
+                  px-3 py-2 text-xs font-semibold text-white shadow-sm transition-colors
+                  hover:bg-[#1a2d56]
+                  disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none">
+                {exportingMode === "selected" ? <Spinner /> : (
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+                    strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                )}
                 Export yang Dipilih{selectedIds.size > 0 ? ` (${selectedIds.size})` : ""}
               </button>
-              <button onClick={() => handleExport("all")}
+              <button type="button" onClick={() => handleExport("all")}
                 disabled={exporting}
-                className="flex items-center gap-1.5 text-xs font-semibold text-[#233B6E]
-                  bg-white border border-[#233B6E]/30 hover:bg-[#dde0f0] px-3 py-2 rounded-lg
-                  transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
-                {exporting && <Spinner />}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#233B6E]/20 bg-white
+                  px-3 py-2 text-xs font-semibold text-[#233B6E] shadow-sm transition-colors
+                  hover:border-[#233B6E]/40 hover:bg-[#EEF0F8]
+                  disabled:cursor-not-allowed disabled:opacity-40">
+                {exportingMode === "all" ? <Spinner /> : (
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+                    strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="3" />
+                    <path d="M3 9h18M3 15h18M9 3v18M15 3v18" />
+                  </svg>
+                )}
                 Export Semua Data
               </button>
-              <button onClick={closeSelectMode} disabled={exporting}
-                className="text-xs font-semibold text-gray-500 hover:text-gray-700
-                  px-3 py-2 rounded-lg transition-colors disabled:opacity-40">
+              <button type="button" onClick={closeSelectMode} disabled={exporting}
+                className="rounded-lg px-3 py-2 text-xs font-semibold text-gray-500 transition-colors
+                  hover:bg-white hover:text-gray-700 disabled:opacity-40">
                 Batal
               </button>
             </div>
@@ -503,8 +515,27 @@ export default function PengajuanMasuk() {
                     <StatusPill status={s.process_status} />
                   </td>
                   <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
-                    <div className="flex items-center gap-2">
-                      <VerifiedSubmissionDeleteAction
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleExportOne(s)}
+                          disabled={exportingId !== null || exporting}
+                          title="Export pengajuan ini ke Excel"
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#233B6E]/15
+                            bg-[#EEF0F8] px-2.5 py-1.5 text-xs font-semibold text-[#233B6E] shadow-sm
+                            transition-all hover:border-[#233B6E]/30 hover:bg-[#dde0f0] hover:shadow
+                            disabled:cursor-not-allowed disabled:opacity-60">
+                          {exportingId === s.id ? <Spinner /> : (
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+                              strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5" aria-hidden="true">
+                              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                              <polyline points="14 2 14 8 20 8" />
+                              <path d="m9 13 2 2 4-4" />
+                            </svg>
+                          )}
+                          Export
+                        </button>
+                        <VerifiedSubmissionDeleteAction
                         submission={s}
                         onDeleted={handleSubmissionDeleted}
                       />
@@ -557,6 +588,8 @@ export default function PengajuanMasuk() {
           </div>
         </div>
       </div>
+
+      <ExportNoticeToast notice={exportNotice} onClose={() => setExportNotice(null)} />
     </div>
   );
 }

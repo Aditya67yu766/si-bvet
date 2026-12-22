@@ -155,6 +155,43 @@ func (h *BimtekMagangHandler) Create(c *gin.Context) {
 	utils.DataResponse(c, http.StatusCreated, "Pengajuan BIMTEK/Magang berhasil dikirim.", application)
 }
 
+func (h *BimtekMagangHandler) EstimateDuration(c *gin.Context) {
+	startDate, err := parseOptionalApplicationDate(c.Query("start_date"))
+	if err != nil || startDate == nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Tanggal mulai tidak valid.")
+		return
+	}
+	endDate, err := parseOptionalApplicationDate(c.Query("end_date"))
+	if err != nil || endDate == nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Tanggal selesai tidak valid.")
+		return
+	}
+	if endDate.Before(*startDate) {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Tanggal selesai tidak boleh sebelum tanggal mulai.")
+		return
+	}
+
+	durationDays := services.BimtekMagangDurationDays(*startDate, *endDate)
+	var totalAmount *int64
+	if durationDays > 0 {
+		amount, err := services.BimtekMagangTariff(durationDays)
+		if err != nil {
+			utils.ErrorResponse(c, http.StatusBadRequest, err.Error())
+			return
+		}
+		totalAmount = &amount
+	}
+
+	utils.DataResponse(c, http.StatusOK, "Estimasi hari kerja berhasil dihitung.", gin.H{
+		"duration_days": durationDays,
+		"total_amount":  totalAmount,
+	})
+}
+
+func (h *BimtekMagangHandler) GetIndonesianPublicHolidays(c *gin.Context) {
+	utils.DataResponse(c, http.StatusOK, "Daftar libur nasional dan cuti bersama berhasil dimuat.", services.IndonesianPublicHolidayDates())
+}
+
 func (h *BimtekMagangHandler) requiredDocument(c *gin.Context, field string) (*multipart.FileHeader, error) {
 	return h.requiredFile(c, field, "Format dokumen harus PDF, DOC, DOCX, JPG, JPEG, atau PNG.", ".pdf", ".doc", ".docx", ".jpg", ".jpeg", ".png")
 }
@@ -300,7 +337,23 @@ func (h *BimtekMagangHandler) RejectPayment(c *gin.Context) {
 		utils.ErrorResponse(c, http.StatusBadRequest, "ID pengajuan tidak valid.")
 		return
 	}
-	if err := services.RejectBimtekMagangPayment(id); err != nil {
+	var request struct {
+		Reason string `json:"reason"`
+	}
+	if err := c.ShouldBindJSON(&request); err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Data penolakan pembayaran tidak valid.")
+		return
+	}
+	request.Reason = strings.TrimSpace(request.Reason)
+	if request.Reason == "" {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Alasan penolakan pembayaran wajib diisi.")
+		return
+	}
+	if len(request.Reason) > 2000 {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Alasan penolakan pembayaran maksimal 2.000 karakter.")
+		return
+	}
+	if err := services.RejectBimtekMagangPayment(id, request.Reason); err != nil {
 		if errors.Is(err, repositories.ErrBimtekMagangPaymentStateConflict) {
 			utils.ErrorResponse(c, http.StatusConflict, err.Error())
 		} else {

@@ -8,7 +8,6 @@ import Forecasting    from "../pages/Forecasting";
 import ManajemenPeternakanLayer from "../pages/ManajemenPeternakanLayer";
 import ForgotPassword from "../pages/auth/LupaSandi";
 import ResetPassword  from "../pages/auth/ResetSandi";
-import PengaduanPublik from "../pages/PengaduanPublik";
 import PenilaianPublik from "../pages/PenilaianPublik";
 import PertanyaanPenilaian from "../pages/PertanyaanPenilaian";
 import DetailPenilaian from "../pages/DetailPenilaian";
@@ -49,6 +48,7 @@ import SuperAdminProfil              from "../pages/superAdmin/Profil";
 import CustomerBeranda    from "../pages/customer/Beranda";
 import CustomerProfil     from "../pages/customer/Profil";
 import CustomerPengaduan  from "../pages/PengaduanPublik";
+import RiwayatPengaduan from "../pages/customer/RiwayatPengaduan";
 import KatalogPengujian   from "../pages/customer/KatalogPengujian";
 import KatalogPerLab      from "../pages/customer/KatalogPerLab";
 import Keranjang          from "../pages/customer/Keranjang";
@@ -80,7 +80,7 @@ export default function AppRoutes() {
       <Route path="/register"                      element={<Register />} />
       <Route path="/forgot-password"               element={<ForgotPassword />} />
       <Route path="/reset-password/:userId/:token" element={<ResetPassword />} />
-      <Route path="/pengaduan"                     element={<PengaduanPublik />} />
+      <Route path="/pengaduan"                     element={<Navigate to="/customer/pengaduan" replace />} />
       <Route path="/penilaian"                     element={<PenilaianPublik />} />
 
       {/* Admin */}
@@ -140,6 +140,7 @@ export default function AppRoutes() {
         <Route path="pengajuan-saya/:id"           element={<DetailPengajuan />} />
         <Route path="penilaian/:id"                element={<PenilaianKepuasan />} />
         <Route path="pengaduan"                    element={<CustomerPengaduan />} />
+        <Route path="pengaduan/riwayat"            element={<RiwayatPengaduan />} />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />

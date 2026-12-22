@@ -323,7 +323,7 @@ function Services() {
               href={s.href}
               target={s.href ? "_blank" : undefined}
               rel={s.href ? "noopener noreferrer" : undefined}
-              onClick={s.href ? undefined : () => navigate(s.title === "BIMTEK / Magang" ? "/customer/bimtek-magang" : s.title === "Pengaduan" ? "/pengaduan" : s.title === "Penilaian" ? "/penilaian" : "/login")}
+              onClick={s.href ? undefined : () => navigate(s.title === "BIMTEK / Magang" ? "/customer/bimtek-magang" : s.title === "Pengaduan" ? "/customer/pengaduan" : s.title === "Penilaian" ? "/penilaian" : "/login")}
               className="card-hover bg-white rounded-2xl border border-[#D3D6DB]/50 shadow-sm overflow-hidden cursor-pointer group
                 flex-shrink-0 w-[75vw] sm:w-[calc(50%-10px)] lg:w-[calc(25%-15px)] snap-start">
               <div className="h-1.5 bg-[#F5C400]" />

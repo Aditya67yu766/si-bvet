@@ -1,8 +1,11 @@
 package services_test
 
 import (
+	"archive/zip"
 	"bytes"
+	"encoding/xml"
 	"fmt"
+	"io"
 	"si-bvet/internal/db"
 	"si-bvet/internal/dto"
 	"si-bvet/internal/models"
@@ -1051,39 +1054,128 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 			workbook, err := excelize.OpenReader(bytes.NewReader(buf.Bytes()))
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 
-			for _, sheetName := range workbook.GetSheetList() {
-				rows, err := workbook.GetRows(sheetName)
-				gomega.Expect(err).ToNot(gomega.HaveOccurred())
-				for _, row := range rows {
-					for _, cell := range row {
-						gomega.Expect(cell).ToNot(gomega.BeElementOf(
-							"Tanggal Produksi",
-							"Tanggal Kadaluarsa",
-							"No. Surat Pelanggan",
-							"No. Agenda",
-							"REMOVE-AGENDA",
-							"REMOVE-LETTER",
-							manufacturedDate.Format("2006-01-02"),
-							expiryDate.Format("2006-01-02"),
-						))
-					}
+			// Every worksheet part must be strictly well-formed XML, otherwise
+			// Excel reports the downloaded file as corrupt.
+			archive, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			for _, entry := range archive.File {
+				if !strings.HasPrefix(entry.Name, "xl/worksheets/") || !strings.HasSuffix(entry.Name, ".xml") {
+					continue
 				}
+				part, err := entry.Open()
+				gomega.Expect(err).ToNot(gomega.HaveOccurred())
+				strict := xml.NewDecoder(part)
+				for {
+					_, tokenErr := strict.Token()
+					if tokenErr == io.EOF {
+						break
+					}
+					gomega.Expect(tokenErr).ToNot(gomega.HaveOccurred(), entry.Name)
+				}
+				_ = part.Close()
 			}
 
-			sampleRows, err := workbook.GetRows("Samples")
+			validations, err := workbook.GetDataValidations("samplesmaster")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(validations).To(gomega.HaveLen(11))
+			formulas := map[string]string{}
+			for _, validation := range validations {
+				formulas[validation.Sqref] = validation.Formula1
+			}
+			gomega.Expect(formulas["O2:O5"]).To(gomega.Equal("locations_list"))
+			gomega.Expect(formulas["P2:P5"]).To(gomega.Equal(`"Ya,Tidak"`))
+			gomega.Expect(formulas["D2:D5"]).To(gomega.ContainSubstring("Z2<>"))
+			gomega.Expect(formulas["E2:E5"]).To(gomega.ContainSubstring("AA2<>"))
+
+			headerWidth, err := workbook.GetColWidth("samplesmaster", "A")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(headerWidth).To(gomega.Equal(14.0))
+			headerStyle, err := workbook.GetCellStyle("samplesmaster", "A1")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(headerStyle).To(gomega.Equal(1))
+			specimenVisible, err := workbook.GetSheetVisible("specimens")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(specimenVisible).To(gomega.BeFalse())
+
+			sheetList := workbook.GetSheetList()
+			gomega.Expect(sheetList).To(gomega.ContainElement("samplesmaster"))
+			gomega.Expect(sheetList).ToNot(gomega.ContainElement("jenis_uji"))
+			sampleRows, err := workbook.GetRows("samplesmaster")
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			gomega.Expect(sampleRows).To(gomega.HaveLen(2))
-			gomega.Expect(sampleRows[1][8]).To(gomega.Equal("Jantan"))
-			gomega.Expect(sampleRows[1][9]).To(gomega.Equal("2"))
-			gomega.Expect(sampleRows[1][10]).To(gomega.Equal("tahun"))
-			gomega.Expect(sampleRows[1][11]).To(gomega.Equal("Pemilik Sampel"))
-			gomega.Expect(sampleRows[1][12]).To(gomega.Equal("Diagnostik"))
-			gomega.Expect(sampleRows[1][13]).To(gomega.Equal("Kandang"))
+			gomega.Expect(sampleRows[0]).ToNot(gomega.ContainElement("Jenis Uji"))
+			gomega.Expect(sampleRows[1][0]).To(gomega.Equal("SAMPLE-EXPORT"))
+			gomega.Expect(sampleRows[1][1]).To(gomega.Equal(""))
+			gomega.Expect(sampleRows[1][8]).To(gomega.Equal(""))
+			gomega.Expect(sampleRows[1][9]).To(gomega.Equal(""))
+			gomega.Expect(sampleRows[1][10]).To(gomega.Equal("Jantan"))
+			gomega.Expect(sampleRows[1][11]).To(gomega.Equal("2"))
+			gomega.Expect(sampleRows[1][12]).To(gomega.Equal("tahun"))
+			gomega.Expect(sampleRows[1][13]).To(gomega.Equal("Pemilik Sampel"))
 			gomega.Expect(sampleRows[1][14]).To(gomega.Equal("Bandung"))
 			gomega.Expect(sampleRows[1][15]).To(gomega.Equal("Ya"))
-			gomega.Expect(sampleRows[1][16]).To(gomega.Equal("5 ml"))
-			gomega.Expect(sampleRows[1][17]).To(gomega.Equal("Baik"))
-			gomega.Expect(sampleRows[1][18]).To(gomega.Equal("1"))
+		})
+
+		ginkgo.It("keeps helper rows and dropdown ranges aligned for every exported sample", func() {
+			submission := models.Submission{
+				UserID:        22,
+				NoTicket:      "TCK-export-dropdown",
+				TypeService:   "regular",
+				PurposeOfTest: "diagnosis",
+				SamplesCount:  6,
+				ProcessStatus: "pending_verification",
+			}
+			gomega.Expect(db.DB.Create(&submission).Error).ToNot(gomega.HaveOccurred())
+			for i := 1; i <= 6; i++ {
+				sample := models.Sample{
+					SubmissionID:   submission.ID,
+					SampleCodeCust: fmt.Sprintf("SAMPLE-DD-%d", i),
+					SpecimenGroup:  "Hewan/Manusia",
+					SpecimenType:   "Darah",
+					Species:        "Sapi",
+					TotalSample:    1,
+				}
+				if i == 2 {
+					sample.SpecimenGroup = "Produk asal hewan"
+					sample.Species = "Ayam"
+				}
+				gomega.Expect(db.DB.Create(&sample).Error).ToNot(gomega.HaveOccurred())
+			}
+
+			buf, err := ExportSubmissionsExcel(dto.ExportSubmissionRequest{
+				SubmissionIDs: []uint{submission.ID},
+			}, "test")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			workbook, err := excelize.OpenReader(bytes.NewReader(buf.Bytes()))
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			defer workbook.Close()
+
+			sampleRows, err := workbook.GetRows("samplesmaster")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(sampleRows).To(gomega.HaveLen(7))
+			gomega.Expect(sampleRows[1][2]).To(gomega.Equal("Hewan/Manusia"))
+			gomega.Expect(sampleRows[1][4]).To(gomega.Equal("Sapi"))
+			gomega.Expect(sampleRows[2][2]).To(gomega.Equal("Produk asal hewan"))
+			gomega.Expect(sampleRows[2][4]).To(gomega.Equal("Ayam"))
+			gomega.Expect(sampleRows[6][4]).To(gomega.Equal("Sapi"))
+
+			for row := 2; row <= 7; row++ {
+				groupFormula, err := workbook.GetCellFormula("samplesmaster", fmt.Sprintf("Z%d", row))
+				gomega.Expect(err).ToNot(gomega.HaveOccurred())
+				gomega.Expect(groupFormula).To(gomega.ContainSubstring(fmt.Sprintf("C%d<>", row)))
+				kingdomFormula, err := workbook.GetCellFormula("samplesmaster", fmt.Sprintf("AA%d", row))
+				gomega.Expect(err).ToNot(gomega.HaveOccurred())
+				gomega.Expect(kingdomFormula).To(gomega.ContainSubstring(fmt.Sprintf("C%d<>", row)))
+			}
+
+			validations, err := workbook.GetDataValidations("samplesmaster")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			formulas := map[string]string{}
+			for _, validation := range validations {
+				formulas[validation.Sqref] = validation.Formula1
+			}
+			gomega.Expect(formulas["D2:D7"]).To(gomega.ContainSubstring("Z2<>"))
+			gomega.Expect(formulas["E2:E7"]).To(gomega.ContainSubstring("AA2<>"))
 		})
 	})
 

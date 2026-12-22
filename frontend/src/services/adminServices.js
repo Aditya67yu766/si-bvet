@@ -66,8 +66,12 @@ export const getBimtekMagangPaymentProof = (id) =>
 export const verifyBimtekMagangPayment = (id) =>
   apiFetch(`/admin/bimtek-magang/${id}/payment/verify`, { method: "PATCH" });
 
-export const rejectBimtekMagangPayment = (id) =>
-  apiFetch(`/admin/bimtek-magang/${id}/payment/reject`, { method: "PATCH" });
+export const rejectBimtekMagangPayment = (id, data) =>
+  apiFetch(`/admin/bimtek-magang/${id}/payment/reject`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
 
 export const approveSubmission = (id) =>
   apiFetch(`/admin/submissions/${id}/approve`, { method: "PATCH" });

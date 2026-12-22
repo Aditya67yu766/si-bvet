@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { apiFetch } from "../../services/api";
 
 const PER_PAGE = 10;
@@ -63,17 +63,26 @@ const TAB_CONFIG = [
 
 export default function LaporanPengaduan() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [complaints, setComplaints] = useState([]);
   const [loading, setLoading]       = useState(true);
   const [error, setError]           = useState("");
+  const [notice, setNotice]         = useState("");
   const [search, setSearch]         = useState("");
   const [sort, setSort]             = useState("terbaru");
   const [activeTab, setActiveTab]   = useState("semua");
   const [page, setPage]             = useState(1);
+  const [deletingId, setDeletingId] = useState(null);
+  const [successMessage] = useState(() => location.state?.complaintNotice ?? "");
 
   useEffect(() => { fetchData(); }, []);
+  useEffect(() => {
+    if (location.state?.complaintNotice) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location.pathname, location.state, navigate]);
 
-  const fetchData = async () => {
+  async function fetchData() {
     setLoading(true); setError("");
     try {
       const res  = await apiFetch("/admin/complaints");
@@ -83,6 +92,29 @@ export default function LaporanPengaduan() {
       setError("Gagal memuat data pengaduan.");
     } finally {
       setLoading(false);
+    }
+  }
+
+  const deleteComplaint = async (complaint) => {
+    if (!window.confirm("Hapus laporan pengaduan ini? Tindakan ini tidak dapat dibatalkan.")) return;
+
+    setDeletingId(complaint.id);
+    setError("");
+    setNotice("");
+    try {
+      const res = await apiFetch(`/admin/complaints/${complaint.id}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || data.message || "Gagal menghapus laporan pengaduan.");
+      }
+      setComplaints(current => current.filter(item => item.id !== complaint.id));
+      if (data.data?.file_cleanup_pending) {
+        setNotice("Laporan berhasil dihapus, tetapi lampirannya belum berhasil dibersihkan.");
+      }
+    } catch (err) {
+      setError(err.message || "Gagal menghapus laporan pengaduan.");
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -126,6 +158,18 @@ export default function LaporanPengaduan() {
           {error}
           <button onClick={fetchData}
             className="text-xs font-semibold hover:underline ml-4">Coba Lagi</button>
+        </div>
+      )}
+      {successMessage && (
+        <div className="bg-green-50 border border-green-200 text-green-700
+          text-sm rounded-xl px-4 py-3">
+          {successMessage}
+        </div>
+      )}
+      {notice && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-800
+          text-sm rounded-xl px-4 py-3">
+          {notice}
         </div>
       )}
 
@@ -214,7 +258,7 @@ export default function LaporanPengaduan() {
           <table className="w-full text-sm">
             <thead className="bg-gray-50 border-b border-gray-100">
               <tr>
-                {["No.", "Nama", "Email", "NIK", "Tanggal Melapor", "Status", "Detail"].map(h => (
+                {["No.", "Nama", "Email", "NIK", "Tanggal Melapor", "Status", "Aksi"].map(h => (
                   <th key={h}
                     className="px-4 py-3 text-left text-xs font-semibold
                       text-gray-500 uppercase tracking-wide whitespace-nowrap">
@@ -250,6 +294,7 @@ export default function LaporanPengaduan() {
                   <td className="px-4 py-3 text-gray-600">{formatDate(c.date_of_complaint)}</td>
                   <td className="px-4 py-3"><StatusBadge complaint={c} /></td>
                   <td className="px-4 py-3">
+                    <div className="flex items-center gap-3">
                     <button
                       onClick={() => navigate(
                         `/superadmin/laporan-pengaduan/${c.id}`,
@@ -265,6 +310,26 @@ export default function LaporanPengaduan() {
                       </svg>
                       Lihat
                     </button>
+                    {c.admin_response?.trim() &&
+                      ["puas", "tidak_puas"].includes(c.customer_satisfaction) && (
+                        <button
+                          onClick={() => deleteComplaint(c)}
+                          disabled={deletingId === c.id}
+                          title="Hapus laporan"
+                          aria-label={`Hapus laporan pengaduan ${c.id}`}
+                          className="inline-flex items-center text-red-600 hover:text-red-800
+                            disabled:opacity-50 disabled:cursor-not-allowed">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
+                            className="w-4 h-4">
+                            <path d="M3 6h18"/>
+                            <path d="M8 6V4h8v2"/>
+                            <path d="m19 6-1 14H6L5 6"/>
+                            <path d="M10 11v5M14 11v5"/>
+                          </svg>
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

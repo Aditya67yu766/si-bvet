@@ -65,7 +65,6 @@ func RegisterRoutes(r *gin.Engine, deps Dependencies) {
 			auth.GET("/verify-email/:id/:token", authHandler.VerifyEmailLogin)
 		}
 
-		api.POST("/complaints", complaintHandler.CreateComplaint)
 		api.POST("/feedbacks", feedbackHandler.CreateFeedback)
 		api.GET("/feedbacks/questions/active", handlers.GetActiveFeedbackQuestions)
 
@@ -154,6 +153,7 @@ func RegisterRoutes(r *gin.Engine, deps Dependencies) {
 				adminGroup.DELETE("/feedbacks/questions/:id", handlers.DeleteFeedbackQuestion)
 
 				adminGroup.GET("/complaints", complaintHandler.GetAllComplaints)
+				adminGroup.DELETE("/complaints/:id", complaintHandler.DeleteComplaint)
 				adminGroup.PATCH("/complaints/:id/respond", complaintHandler.UpdateComplaintResponse)
 			}
 
@@ -161,6 +161,9 @@ func RegisterRoutes(r *gin.Engine, deps Dependencies) {
 			customerGroup := protected.Group("/customer")
 			customerGroup.Use(middleware.RequireRole("customer"))
 			{
+				customerGroup.POST("/complaints", complaintHandler.CreateComplaint)
+				customerGroup.GET("/complaints", complaintHandler.GetMyComplaints)
+				customerGroup.PATCH("/complaints/:id/satisfaction", complaintHandler.UpdateMyComplaintSatisfaction)
 				customerGroup.GET("/notifications", notificationHandler.GetMyNotifications)
 				customerGroup.PATCH("/notifications/:id/read", notificationHandler.MarkNotificationAsRead)
 				customerGroup.PATCH("/notifications/read-all", notificationHandler.MarkAllNotificationsAsRead)
@@ -171,6 +174,8 @@ func RegisterRoutes(r *gin.Engine, deps Dependencies) {
 				customerGroup.DELETE("/submissions/draft", submissionHandler.DeleteSubmissionDraft)
 				customerGroup.POST("/bimtek-magang", bimtekMagangHandler.Create)
 				customerGroup.GET("/bimtek-magang/my", bimtekMagangHandler.GetMyApplications)
+				customerGroup.GET("/bimtek-magang/holidays", bimtekMagangHandler.GetIndonesianPublicHolidays)
+				customerGroup.GET("/bimtek-magang/working-days", bimtekMagangHandler.EstimateDuration)
 				customerGroup.POST("/bimtek-magang/:id/payment-proof", bimtekMagangHandler.UploadPaymentProof)
 				customerGroup.GET("/bimtek-magang/:id/reply-letter", bimtekMagangHandler.GetMyReplyLetter)
 				customerGroup.GET("/submissions/samples/template", submissionHandler.DownloadSampleTemplate)

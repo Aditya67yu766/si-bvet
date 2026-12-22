@@ -1,9 +1,12 @@
 package handlers
 
 import (
+	"errors"
+	"log"
 	"net/http"
 	"si-bvet/internal/dto"
 	"si-bvet/internal/models"
+	"si-bvet/internal/repositories"
 	"si-bvet/internal/services"
 	"si-bvet/internal/storage"
 	"si-bvet/internal/utils"
@@ -11,11 +14,15 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 type ComplaintServiceInterface interface {
 	CreateComplaint(req dto.ComplaintRequest, filePath string) error
 	GetAllComplaints() ([]models.Complaint, error)
+	GetComplaintsByUserID(userID uint) ([]models.Complaint, error)
+	UpdateComplaintSatisfaction(id, userID uint, satisfaction string) error
+	DeleteComplaint(id uint) (string, error)
 	UpdateComplaintResponse(id uint, response string) error
 }
 
@@ -32,6 +39,18 @@ func (defaultComplaintService) CreateComplaint(req dto.ComplaintRequest, filePat
 
 func (defaultComplaintService) GetAllComplaints() ([]models.Complaint, error) {
 	return services.GetAllComplaints()
+}
+
+func (defaultComplaintService) GetComplaintsByUserID(userID uint) ([]models.Complaint, error) {
+	return services.GetComplaintsByUserID(userID)
+}
+
+func (defaultComplaintService) UpdateComplaintSatisfaction(id, userID uint, satisfaction string) error {
+	return services.UpdateComplaintSatisfaction(id, userID, satisfaction)
+}
+
+func (defaultComplaintService) DeleteComplaint(id uint) (string, error) {
+	return services.DeleteComplaint(id)
 }
 
 type ComplaintHandler struct {
@@ -70,6 +89,12 @@ func (h *ComplaintHandler) CreateComplaint(c *gin.Context) {
 		utils.ErrorResponse(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	userID, ok := complaintUserID(c)
+	if !ok {
+		utils.ErrorResponse(c, http.StatusUnauthorized, "customer authentication is required")
+		return
+	}
+	req.UserID = userID
 
 	filePath := ""
 	file, err := c.FormFile("attachment")
@@ -79,17 +104,17 @@ func (h *ComplaintHandler) CreateComplaint(c *gin.Context) {
 	}
 
 	if file != nil {
-        if file.Size > 10*1024*1024 {
-            utils.ErrorResponse(c, http.StatusBadRequest, "attachment exceeds the maximum allowed size of 10MB")
-            return
-        }
+		if file.Size > 10*1024*1024 {
+			utils.ErrorResponse(c, http.StatusBadRequest, "attachment exceeds the maximum allowed size of 10MB")
+			return
+		}
 
-        filePath, err = h.fileStorage.SaveComplaintAttachment(c.Request.Context(), file)
-        if err != nil {
-            utils.ErrorResponse(c, http.StatusInternalServerError, "failed to securely save the attachment")
-            return
-        }
-    }
+		filePath, err = h.fileStorage.SaveComplaintAttachment(c.Request.Context(), file)
+		if err != nil {
+			utils.ErrorResponse(c, http.StatusInternalServerError, "failed to securely save the attachment")
+			return
+		}
+	}
 
 	// validate date_of_complaint when provided (accept RFC3339 or YYYY-MM-DD)
 	if req.DateOfComplaint != "" {
@@ -136,8 +161,117 @@ func (h *ComplaintHandler) GetAllComplaints(c *gin.Context) {
 	})
 }
 
+func (h *ComplaintHandler) GetMyComplaints(c *gin.Context) {
+	userID, ok := complaintUserID(c)
+	if !ok {
+		utils.ErrorResponse(c, http.StatusUnauthorized, "customer authentication is required")
+		return
+	}
+
+	complaints, err := h.Service.GetComplaintsByUserID(userID)
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	for i := range complaints {
+		resolved, err := ResolveDocumentLocation(c.Request.Context(), h.fileStorage, complaints[i].AttachmentPath)
+		if err != nil {
+			utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		complaints[i].AttachmentPath = resolved
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"complaints": complaints,
+	})
+}
+
+func (h *ComplaintHandler) UpdateMyComplaintSatisfaction(c *gin.Context) {
+	complaintID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "invalid complaint ID")
+		return
+	}
+
+	userID, ok := complaintUserID(c)
+	if !ok {
+		utils.ErrorResponse(c, http.StatusUnauthorized, "customer authentication is required")
+		return
+	}
+
+	var req dto.ComplaintSatisfactionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	err = h.Service.UpdateComplaintSatisfaction(uint(complaintID), userID, req.Satisfaction)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		utils.ErrorResponse(c, http.StatusNotFound, "complaint not found or has not been answered")
+		return
+	}
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusInternalServerError, "failed to save complaint satisfaction")
+		return
+	}
+
+	utils.MessageResponse(c, http.StatusOK, "Complaint satisfaction saved successfully")
+}
+
+func complaintUserID(c *gin.Context) (uint, bool) {
+	value, exists := c.Get("user_id")
+	if !exists {
+		return 0, false
+	}
+	userID, ok := value.(uint)
+	return userID, ok && userID > 0
+}
+
 func UpdateComplaintResponse(c *gin.Context) {
 	defaultComplaintHandler.UpdateComplaintResponse(c)
+}
+
+func DeleteComplaint(c *gin.Context) {
+	defaultComplaintHandler.DeleteComplaint(c)
+}
+
+func (h *ComplaintHandler) DeleteComplaint(c *gin.Context) {
+	complaintID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || complaintID == 0 {
+		utils.ErrorResponse(c, http.StatusBadRequest, "invalid complaint ID")
+		return
+	}
+
+	attachmentPath, err := h.Service.DeleteComplaint(uint(complaintID))
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		utils.ErrorResponse(c, http.StatusNotFound, "complaint not found")
+		return
+	case errors.Is(err, repositories.ErrComplaintNotReadyForDeletion):
+		utils.ErrorResponse(c, http.StatusConflict, "only answered complaints with a customer satisfaction choice can be deleted")
+		return
+	case err != nil:
+		utils.ErrorResponse(c, http.StatusInternalServerError, "failed to delete complaint")
+		return
+	}
+
+	if attachmentPath != "" {
+		deleter, ok := h.fileStorage.(storage.ComplaintAttachmentDeleter)
+		if !ok {
+			log.Printf("[ERROR] complaint %d deleted, but attachment storage does not support deletion", complaintID)
+			utils.DataResponse(c, http.StatusOK, "Complaint deleted, but its attachment could not be cleaned up.", gin.H{"file_cleanup_pending": true})
+			return
+		}
+		if err := deleter.DeleteComplaintAttachment(c.Request.Context(), attachmentPath); err != nil {
+			log.Printf("[ERROR] complaint %d deleted, but its attachment could not be removed: %v", complaintID, err)
+			utils.DataResponse(c, http.StatusOK, "Complaint deleted, but its attachment could not be cleaned up.", gin.H{"file_cleanup_pending": true})
+			return
+		}
+	}
+
+	utils.MessageResponse(c, http.StatusOK, "Complaint deleted successfully")
 }
 
 func (h *ComplaintHandler) UpdateComplaintResponse(c *gin.Context) {

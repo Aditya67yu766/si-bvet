@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import {
   createBimtekMagangApplication,
+  getBimtekMagangDurationEstimate,
+  getIndonesianPublicHolidays,
   getMyBimtekMagangApplications,
   getMyBimtekMagangReplyLetter,
   uploadBimtekMagangPaymentProof,
 } from "../../services/CustomerServices";
 import { resolveFileUrl } from "../../utils/fileUrl";
 import ActionAlert from "../../components/ActionAlert";
+import IndonesianDatePicker from "../../components/IndonesianDatePicker";
 
 const DOCUMENTS = [
   { name: "identity_document", label: "KTP / KTM / Identitas Pengenal" },
@@ -21,26 +24,6 @@ const MAX_PROOF_SIZE = 5 * 1024 * 1024;
 const FILE_ACCEPT = ".pdf,.doc,.docx,.jpg,.jpeg,.png";
 const CONSULTATION_PROOF_ACCEPT = ".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png";
 const PAYMENT_PROOF_ACCEPT = ".pdf,.jpg,.jpeg,.png";
-
-function tariffForDays(days) {
-  if (days >= 1 && days <= 7) return 200000;
-  if (days >= 8 && days <= 14) return 300000;
-  if (days >= 15 && days <= 30) return 500000;
-  if (days >= 31 && days <= 90) return 1000000;
-  return null;
-}
-
-function durationInDays(start, end) {
-  if (!start || !end) return null;
-  const startTime = Date.parse(`${start}T00:00:00Z`);
-  const endTime = Date.parse(`${end}T00:00:00Z`);
-  let durationDays = 0;
-  for (let day = startTime; day <= endTime; day += 86400000) {
-    const weekday = new Date(day).getUTCDay();
-    if (weekday !== 0 && weekday !== 6) durationDays += 1;
-  }
-  return durationDays;
-}
 
 function rupiah(value) {
   return new Intl.NumberFormat("id-ID", {
@@ -77,10 +60,16 @@ export default function BimtekMagang() {
   const [success, setSuccess] = useState("");
   const [paymentFiles, setPaymentFiles] = useState({});
   const [paymentAction, setPaymentAction] = useState("");
+  const [durationEstimate, setDurationEstimate] = useState(null);
+  const [holidayDates, setHolidayDates] = useState([]);
+  const [holidayCalendarError, setHolidayCalendarError] = useState("");
   const historyRef = useRef(null);
 
-  const plannedDuration = durationInDays(form.start_date, form.end_date);
-  const plannedTariff = plannedDuration ? tariffForDays(plannedDuration) : null;
+  const estimateKey = `${form.start_date}|${form.end_date}`;
+  const plannedEstimate = durationEstimate?.key === estimateKey ? durationEstimate : null;
+  const plannedDuration = plannedEstimate?.duration_days ?? null;
+  const plannedTariff = plannedEstimate?.total_amount ?? null;
+  const hasValidDateRange = form.start_date && form.end_date && form.end_date >= form.start_date;
 
   const loadApplications = async () => {
     try {
@@ -113,6 +102,48 @@ export default function BimtekMagang() {
     return () => { active = false; };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    getIndonesianPublicHolidays()
+      .then(async (response) => {
+        const json = await response.json();
+        if (!response.ok) throw new Error(json.error ?? "Gagal memuat kalender hari libur.");
+        if (!Array.isArray(json.data)) throw new Error("Format kalender hari libur tidak valid.");
+        if (active) setHolidayDates(json.data);
+      })
+      .catch((err) => {
+        if (active) setHolidayCalendarError(err.message ?? "Gagal memuat kalender hari libur.");
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (form.request_type !== "magang" || !hasValidDateRange) return undefined;
+
+    let active = true;
+    getBimtekMagangDurationEstimate(form.start_date, form.end_date)
+      .then(async (response) => {
+        const json = await response.json();
+        if (!response.ok) throw new Error(json.error ?? "Gagal menghitung hari kerja.");
+        if (active) {
+          setDurationEstimate({
+            key: estimateKey,
+            ...json.data,
+          });
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setDurationEstimate({
+            key: estimateKey,
+            error: err.message ?? "Gagal menghitung hari kerja.",
+          });
+        }
+      });
+
+    return () => { active = false; };
+  }, [form.request_type, form.start_date, form.end_date, hasValidDateRange, estimateKey]);
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     setError("");
@@ -130,9 +161,19 @@ export default function BimtekMagang() {
       setError("Tanggal selesai tidak boleh sebelum tanggal mulai.");
       return;
     }
-    if (form.request_type === "magang" && tariffForDays(durationInDays(form.start_date, form.end_date)) === null) {
-      setError("Durasi magang/penelitian harus antara 1 dan 90 hari.");
-      return;
+    if (form.request_type === "magang") {
+      if (!plannedEstimate) {
+        setError("Perhitungan hari kerja belum selesai. Tunggu sebentar lalu coba lagi.");
+        return;
+      }
+      if (plannedEstimate.error) {
+        setError(plannedEstimate.error);
+        return;
+      }
+      if (!plannedDuration || plannedTariff === null) {
+        setError("Tanggal yang dipilih tidak memiliki hari kerja. Silakan pilih tanggal lain.");
+        return;
+      }
     }
     for (const document of DOCUMENTS) {
       const file = files[document.name];
@@ -286,22 +327,31 @@ export default function BimtekMagang() {
               placeholder="Tuliskan topik yang sudah dikonsultasikan"
               className="rounded-lg border border-gray-300 px-3 py-2.5 font-normal text-gray-800 focus:border-[#415F9D] focus:outline-none focus:ring-2 focus:ring-[#415F9D]/20" />
           </label>
-          <label className="flex flex-col gap-2 text-sm font-semibold text-[#233B6E]">
-            Rencana tanggal mulai {form.request_type === "magang" ? <span className="text-red-500">*</span> : <span className="font-normal text-gray-500">(opsional)</span>}
-            <input type="date" value={form.start_date}
-              required={form.request_type === "magang"}
-              onChange={(event) => setForm((current) => ({ ...current, start_date: event.target.value }))}
-              className="rounded-lg border border-gray-300 px-3 py-2.5 font-normal text-gray-800 focus:border-[#415F9D] focus:outline-none focus:ring-2 focus:ring-[#415F9D]/20" />
-          </label>
-          <label className="flex flex-col gap-2 text-sm font-semibold text-[#233B6E]">
-            Rencana tanggal selesai {form.request_type === "magang" ? <span className="text-red-500">*</span> : <span className="font-normal text-gray-500">(opsional)</span>}
-            <input type="date" value={form.end_date}
-              required={form.request_type === "magang"}
-              min={form.start_date || undefined}
-              onChange={(event) => setForm((current) => ({ ...current, end_date: event.target.value }))}
-              className="rounded-lg border border-gray-300 px-3 py-2.5 font-normal text-gray-800 focus:border-[#415F9D] focus:outline-none focus:ring-2 focus:ring-[#415F9D]/20" />
-          </label>
+          <div className="flex flex-col gap-2 text-sm font-semibold text-[#233B6E]">
+            <span>Rencana tanggal mulai {form.request_type === "magang" ? <span className="text-red-500">*</span> : <span className="font-normal text-gray-500">(opsional)</span>}</span>
+            <IndonesianDatePicker
+              label="Tanggal mulai"
+              value={form.start_date}
+              holidays={holidayDates}
+              onChange={(start_date) => setForm((current) => ({ ...current, start_date }))}
+            />
+          </div>
+          <div className="flex flex-col gap-2 text-sm font-semibold text-[#233B6E]">
+            <span>Rencana tanggal selesai {form.request_type === "magang" ? <span className="text-red-500">*</span> : <span className="font-normal text-gray-500">(opsional)</span>}</span>
+            <IndonesianDatePicker
+              label="Tanggal selesai"
+              value={form.end_date}
+              holidays={holidayDates}
+              minDate={form.start_date}
+              onChange={(end_date) => setForm((current) => ({ ...current, end_date }))}
+            />
+          </div>
         </div>
+        {holidayCalendarError && (
+          <p role="status" className="text-sm text-red-600">
+            {holidayCalendarError} Hari Sabtu dan Minggu tetap ditandai merah.
+          </p>
+        )}
         {form.request_type === "magang" && (
           <div className="overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-sm">
             <div className="flex flex-col gap-3 bg-gradient-to-r from-[#233B6E] to-[#415F9D] p-4 text-white sm:flex-row sm:items-center sm:justify-between sm:px-5">
@@ -316,7 +366,12 @@ export default function BimtekMagang() {
                 </div>
               ) : (
                 <p className="max-w-xs text-xs leading-5 text-white/80">
-                  Pilih tanggal mulai dan selesai untuk melihat estimasi biaya.
+                  {plannedEstimate?.error
+                    ?? (plannedDuration === 0
+                      ? "Rentang tanggal tidak memiliki hari kerja."
+                      : hasValidDateRange
+                        ? "Menghitung hari kerja dan estimasi biaya..."
+                        : "Pilih tanggal mulai dan selesai untuk melihat estimasi biaya.")}
                 </p>
               )}
             </div>
@@ -343,7 +398,7 @@ export default function BimtekMagang() {
               ))}
             </div>
             <p className="border-t border-gray-100 px-4 py-3 text-xs leading-5 text-gray-500 sm:px-5">
-              Tarif mengacu pada Peraturan Menteri Pertanian RI Nomor 29/PERMENTAN/KU.030/8/2017. Tagihan resmi diterbitkan setelah berkas diverifikasi. Durasi menghitung hari kerja (Senin–Jumat), tidak termasuk Sabtu dan Minggu; nominal final ditetapkan sistem.
+              Tarif mengacu pada Peraturan Menteri Pertanian RI Nomor 29/PERMENTAN/KU.030/8/2017. Tagihan resmi diterbitkan setelah berkas diverifikasi. Durasi menghitung hari kerja (Senin–Jumat), tidak termasuk Sabtu, Minggu, libur nasional, dan cuti bersama; nominal final ditetapkan sistem.
             </p>
           </div>
         )}
@@ -396,29 +451,37 @@ export default function BimtekMagang() {
         ) : applications.length === 0 ? (
           <p className="mt-4 text-sm text-gray-500">Belum ada pengajuan BIMTEK/Magang.</p>
         ) : (
-          <div className="mt-4 space-y-3">
+          <div className="mt-5 space-y-5">
             {applications.map((application) => (
-              <article key={application.id} className="space-y-4 rounded-xl border border-gray-100 bg-[#F8F9FC] p-4 sm:p-5">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="min-w-0 flex-1">
-                    <p className="font-bold text-[#233B6E]">
-                      {application.request_type === "bimtek" ? "Bimbingan Teknis" : "Magang / Penelitian"}
-                    </p>
-                    <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-gray-700">{application.topic}</p>
-                    <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-gray-500">
-                      <span>Dikirim {formatDate(application.created_at)}</span>
-                      {application.request_type === "magang" && (
-                        <span>{formatDate(application.start_date)} – {formatDate(application.end_date)}</span>
-                      )}
+              <article key={application.id} className="overflow-hidden rounded-2xl border border-[#C7D2E8] bg-white shadow-sm transition hover:border-[#9AAAD0] hover:shadow-md">
+                <div className="flex flex-col gap-4 border-b border-[#DCE3F0] bg-gradient-to-r from-[#EEF0F8] via-white to-[#FFFBEA] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-[#233B6E] text-[#F5C400]">
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-5 w-5">
+                        <path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
+                        <path d="M14 3v6h6M9 14h6m-6 4h6" />
+                      </svg>
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
+                        Pengajuan #{application.id}
+                      </p>
+                      <p className="mt-0.5 break-words font-bold text-[#233B6E]">
+                        {application.request_type === "bimtek" ? "Bimbingan Teknis" : "Magang / Penelitian"}
+                      </p>
+                      <p className="mt-1 text-xs text-gray-500">Dikirim {formatDate(application.created_at)}</p>
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-                    <span className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                  <div className="flex flex-wrap items-center gap-2 sm:justify-end sm:pl-4">
+                    <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-bold ${
                       application.status === "Berkas Terverifikasi" ? "bg-green-100 text-green-800"
                         : application.status === "Berkas Tidak Terverifikasi" ? "bg-red-100 text-red-800"
                           : application.status === "Surat Balasan Terkirim" ? "bg-blue-100 text-blue-800"
                             : "bg-amber-100 text-amber-800"
-                    }`}>{application.status}</span>
+                    }`}>
+                      <span className="h-2 w-2 rounded-full bg-current" />
+                      {application.status}
+                    </span>
                     {application.reply_letter_available && (
                       <button type="button" onClick={() => openReplyLetter(application)}
                         className="rounded-lg bg-[#233B6E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1a2d56]">
@@ -427,10 +490,32 @@ export default function BimtekMagang() {
                     )}
                   </div>
                 </div>
-                {application.review_note && (
-                  <div className="flex gap-2 rounded-lg border border-red-100 bg-red-50 px-3 py-2.5 text-sm text-red-800">
-                    <span className="font-semibold">Catatan petugas:</span>
-                    <span className="min-w-0 break-words">{application.review_note}</span>
+                <div className="space-y-4 p-4 sm:p-5">
+                  <div className="rounded-xl border border-gray-100 bg-[#F8F9FC] p-4">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Topik pengajuan</p>
+                    <p className="mt-2 whitespace-pre-wrap break-words text-sm font-medium leading-6 text-gray-800">
+                      {application.topic}
+                    </p>
+                  </div>
+                  {application.request_type === "magang" && (
+                    <div className="flex flex-col gap-1 rounded-xl border border-[#F2D675] bg-[#FFFBEA] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wide text-[#8A6D00]">Rencana tanggal kegiatan</span>
+                      <span className="font-semibold text-[#233B6E]">
+                        {formatDate(application.start_date)} – {formatDate(application.end_date)}
+                      </span>
+                    </div>
+                  )}
+                {(application.review_note || application.status === "Berkas Tidak Terverifikasi") && (
+                  <div className="space-y-1 rounded-lg border border-red-100 bg-red-50 px-3 py-2.5 text-sm text-red-800">
+                    {application.review_note && (
+                      <p className="break-words">
+                        <span className="font-semibold">Catatan petugas:</span>{" "}
+                        {application.review_note}
+                      </p>
+                    )}
+                    {application.status === "Berkas Tidak Terverifikasi" && (
+                      <p className="font-semibold">Mohon untuk ajukan ulang.</p>
+                    )}
                   </div>
                 )}
                 {application.billing?.payment_status === "paid" && application.reply_letter_available && (
@@ -479,8 +564,13 @@ export default function BimtekMagang() {
                     ) : (
                       <div className="space-y-3">
                         {application.billing.payment_status === "rejected" && (
-                          <div className="rounded-lg bg-red-50 px-3 py-2.5 text-sm leading-5 text-red-800">
-                            Bukti sebelumnya ditolak. Silakan unggah ulang bukti yang jelas dan sesuai pembayaran.
+                          <div className="space-y-1 rounded-lg bg-red-50 px-3 py-2.5 text-sm leading-5 text-red-800">
+                            <p>Bukti sebelumnya ditolak. Silakan unggah ulang bukti yang jelas dan sesuai pembayaran.</p>
+                            {application.billing.payment_rejection_reason && (
+                              <p className="font-semibold">
+                                Alasan penolakan: {application.billing.payment_rejection_reason}
+                              </p>
+                            )}
                           </div>
                         )}
                         <label className="block rounded-lg border border-dashed border-gray-300 bg-gray-50 p-3 text-xs font-semibold text-[#233B6E]">
@@ -509,6 +599,7 @@ export default function BimtekMagang() {
                     </div>
                   </div>
                 )}
+                </div>
               </article>
             ))}
           </div>

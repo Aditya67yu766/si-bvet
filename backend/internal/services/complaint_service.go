@@ -30,6 +30,7 @@ func CreateComplaint(req dto.ComplaintRequest, filePath string) error {
 	}
 
 	complaint := models.Complaint{
+		UserID:          req.UserID,
 		Fullname:        req.Fullname,
 		IDNumber:        req.IDNumber,
 		Email:           req.Email,
@@ -37,9 +38,9 @@ func CreateComplaint(req dto.ComplaintRequest, filePath string) error {
 		Description:     req.Description,
 		Suggestion:      req.Suggestion,
 		DateOfComplaint: complaintDate,
-		Status:         "open",
-		AttachmentPath: filePath,
-		CreatedAt:      &now,
+		Status:          "open",
+		AttachmentPath:  filePath,
+		CreatedAt:       &now,
 	}
 
 	if err := repositories.CreateComplaint(&complaint); err != nil {
@@ -54,6 +55,23 @@ func CreateComplaint(req dto.ComplaintRequest, filePath string) error {
 
 func GetAllComplaints() ([]models.Complaint, error) {
 	return repositories.GetAllComplaint()
+}
+
+func GetComplaintsByUserID(userID uint) ([]models.Complaint, error) {
+	return repositories.GetComplaintsByUserID(userID)
+}
+
+func UpdateComplaintSatisfaction(id, userID uint, satisfaction string) error {
+	return repositories.UpdateComplaintSatisfaction(id, userID, satisfaction)
+}
+
+func DeleteComplaint(id uint) (string, error) {
+	attachmentPath, err := repositories.DeleteComplaint(id)
+	if err != nil {
+		return "", err
+	}
+	LogSystemActivity(fmt.Sprintf("Laporan pengaduan ID %d dihapus setelah selesai ditanggapi", id))
+	return attachmentPath, nil
 }
 
 func UpdateComplaintResponse(id uint, response string) error {

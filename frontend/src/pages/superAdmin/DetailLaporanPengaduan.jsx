@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useParams, useLocation, useNavigate } from "react-router-dom";
 import { apiFetch } from "../../services/api";
 import { resolveFileUrl } from "../../utils/fileUrl";
@@ -44,32 +44,37 @@ export default function DetailLaporanPengaduan() {
   const [saving, setSaving]       = useState(false);
   const [response, setResponse]   = useState("");
   const [error, setError]         = useState("");
-  const [success, setSuccess]     = useState("");
 
-  useEffect(() => {
-    fetchDetail();
+  const fetchDetail = useCallback(async () => {
+    const res  = await apiFetch("/admin/complaints");
+    const data = await res.json();
+    return (data.complaints ?? []).find(c => String(c.id) === String(id)) ?? null;
   }, [id]);
 
-  const fetchDetail = async () => {
-    setLoading(true);
-    try {
-      const res  = await apiFetch("/admin/complaints");
-      const data = await res.json();
-      const found = (data.complaints ?? []).find(c => String(c.id) === String(id));
-      if (found) {
-        setComplaint(found);
-        setResponse(found.admin_response ?? "");
-      }
-    } catch {
-      setError("Gagal memuat detail pengaduan.");
-    } finally {
-      setLoading(false);
-    }
-  };
+  useEffect(() => {
+    let active = true;
+    fetchDetail()
+      .then(found => {
+        if (active && found) {
+          setComplaint(found);
+          setResponse(found.admin_response ?? "");
+        }
+      })
+      .catch(() => {
+        if (active) setError("Gagal memuat detail pengaduan.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [fetchDetail]);
 
   const handleRespond = async () => {
     if (!response.trim()) { setError("Tanggapan tidak boleh kosong."); return; }
-    setSaving(true); setError(""); setSuccess("");
+    setSaving(true); setError("");
     try {
       const res = await apiFetch(`/admin/complaints/${id}/respond`, {
         method: "PATCH",
@@ -80,8 +85,10 @@ export default function DetailLaporanPengaduan() {
         const d = await res.json();
         throw new Error(d.error ?? "Gagal mengirim tanggapan.");
       }
-      setSuccess("Tanggapan berhasil dikirim.");
-      await fetchDetail();
+      navigate("/superadmin/laporan-pengaduan", {
+        replace: true,
+        state: { complaintNotice: "Pengaduan berhasil ditanggapi." },
+      });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -96,6 +103,10 @@ export default function DetailLaporanPengaduan() {
     : null;
 
   const subjectsValue = complaint?.suggestion ?? "";
+  const satisfactionValue = {
+    puas: "Puas",
+    tidak_puas: "Tidak Puas",
+  }[complaint?.customer_satisfaction] ?? "Belum diisi";
 
   if (loading) {
     return (
@@ -116,7 +127,7 @@ export default function DetailLaporanPengaduan() {
     <div className="space-y-5">
 
       <div className="flex items-center gap-3">
-        <button onClick={() => navigate("/admin/laporan-pengaduan")}
+        <button onClick={() => navigate("/superadmin/laporan-pengaduan")}
           className="p-1.5 rounded-lg hover:bg-gray-200 transition-colors text-gray-500">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
             strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
@@ -156,9 +167,6 @@ export default function DetailLaporanPengaduan() {
 
           {error   && <div className="bg-red-50 border border-red-200 text-red-600
             text-sm rounded-xl px-4 py-3">{error}</div>}
-          {success && <div className="bg-green-50 border border-green-200 text-green-600
-            text-sm rounded-xl px-4 py-3">{success}</div>}
-
           <FieldRow label="Nama Lengkap/Perusahaan"        value={complaint?.fullname} />
           <FieldRow label="Email"                           value={complaint?.email} />
           <FieldRow label="Nomor Induk Kependudukan (NIK)" value={complaint?.id_number} />
@@ -169,7 +177,10 @@ export default function DetailLaporanPengaduan() {
           <div className="border-t border-gray-100 pt-2" />
 
           <TextAreaRow label="Subjek Pengaduan" value={subjectsValue} />
-          <TextAreaRow label="Uraian Pengaduan" value={complaint?.description} />
+          <TextAreaRow
+            label="Uraian Pelayanan yang Tidak Sesuai dengan Standar Pelayanan"
+            value={complaint?.description}
+          />
 
           {docUrl && (
             <div className="flex flex-col gap-1.5">
@@ -190,7 +201,7 @@ export default function DetailLaporanPengaduan() {
 
           <div className="border-t border-gray-100 pt-4 space-y-2">
             <span className="text-sm text-[#415F9D] font-semibold">
-              Tanggapan Admin
+              Tanggapan dari Pengaduan Masyarakat
             </span>
             <textarea
               value={response}
@@ -203,6 +214,7 @@ export default function DetailLaporanPengaduan() {
                 placeholder-gray-400"
             />
           </div>
+          <FieldRow label="Penilaian Kepuasan Pengadu" value={satisfactionValue} />
         </div>
       </div>
 

@@ -196,7 +196,7 @@ var _ = ginkgo.Describe("Repository Complex Queries", func() {
 				Email:    "test@example.com",
 				FullName: "Test User",
 				Phone:    "081234567890",
-			Role:     "customer",
+				Role:     "customer",
 			}
 			err := db.DB.Create(user).Error
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -216,10 +216,10 @@ var _ = ginkgo.Describe("Repository Complex Queries", func() {
 			// Create samples
 			for i := 1; i <= 2; i++ {
 				sample := &models.Sample{
-					SubmissionID:  submission.ID,
+					SubmissionID:   submission.ID,
 					SampleCodeCust: fmt.Sprintf("SAMPLE%d", i),
 					SampleModel:    "Blood",
-					TotalSample:   1,
+					TotalSample:    1,
 				}
 				err := db.DB.Create(sample).Error
 				gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -254,7 +254,7 @@ var _ = ginkgo.Describe("Repository Complex Queries", func() {
 				Email:    "test@example.com",
 				FullName: "Test User",
 				Phone:    "081234567890",
-			Role:     "customer",
+				Role:     "customer",
 			}
 			err := db.DB.Create(user).Error
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -282,10 +282,10 @@ var _ = ginkgo.Describe("Repository Complex Queries", func() {
 
 			// Create sample
 			sample := &models.Sample{
-				SubmissionID:  submission.ID,
+				SubmissionID:   submission.ID,
 				SampleCodeCust: "SAMPLE1",
 				SampleModel:    "Blood",
-				TotalSample:   1,
+				TotalSample:    1,
 			}
 			err = db.DB.Create(sample).Error
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -317,7 +317,7 @@ var _ = ginkgo.Describe("Repository Complex Queries", func() {
 				Email:    "test@example.com",
 				FullName: "Test User",
 				Phone:    "081234567890",
-			Role:     "customer",
+				Role:     "customer",
 			}
 			err := db.DB.Create(user).Error
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -353,7 +353,7 @@ var _ = ginkgo.Describe("Repository Complex Queries", func() {
 				Email:    "test@example.com",
 				FullName: "Test User",
 				Phone:    "081234567890",
-			Role:     "customer",
+				Role:     "customer",
 			}
 			err := db.DB.Create(user).Error
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -556,7 +556,7 @@ var _ = ginkgo.Describe("Repository Complex Queries", func() {
 				Email:    "test@example.com",
 				FullName: "Test User",
 				Phone:    "081234567890",
-			Role:     "customer",
+				Role:     "customer",
 			}
 			err := db.DB.Create(user).Error
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -576,10 +576,10 @@ var _ = ginkgo.Describe("Repository Complex Queries", func() {
 			// Create multiple samples for same submission
 			for i := 1; i <= 3; i++ {
 				sample := &models.Sample{
-					SubmissionID:  submission.ID,
+					SubmissionID:   submission.ID,
 					SampleCodeCust: fmt.Sprintf("SAMPLE%d", i),
 					SampleModel:    "Blood",
-					TotalSample:   1,
+					TotalSample:    1,
 				}
 				err := db.DB.Create(sample).Error
 				gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -608,7 +608,7 @@ var _ = ginkgo.Describe("Repository Complex Queries", func() {
 				Email:    "user1@example.com",
 				FullName: "User 1",
 				Phone:    "081234567890",
-			Role:     "customer",
+				Role:     "customer",
 			}
 			err := db.DB.Create(user1).Error
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -687,6 +687,112 @@ var _ = ginkgo.Describe("Repository Complex Queries", func() {
 			gomega.Expect(distinctStatuses).To(gomega.ContainElement("pending"))
 			gomega.Expect(distinctStatuses).To(gomega.ContainElement("approved"))
 			gomega.Expect(distinctStatuses).To(gomega.ContainElement("done"))
+		})
+	})
+
+	ginkgo.Describe("Complaint satisfaction", func() {
+		ginkgo.It("should only allow the customer to save satisfaction once after a response", func() {
+			complaint := &models.Complaint{
+				UserID:          17,
+				Fullname:        "Customer One",
+				IDNumber:        "1234567890123456",
+				Email:           "customer@example.com",
+				Phone:           "081234567890",
+				Description:     "Delayed service",
+				DateOfComplaint: time.Now(),
+				Status:          "responded",
+				AdminResponse:   "We have reviewed your complaint.",
+			}
+			err := db.DB.Create(complaint).Error
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+			err = UpdateComplaintSatisfaction(complaint.ID, complaint.UserID, "puas")
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+			var updated models.Complaint
+			err = db.DB.First(&updated, complaint.ID).Error
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(updated.CustomerSatisfaction).To(gomega.Equal("puas"))
+
+			err = UpdateComplaintSatisfaction(complaint.ID, complaint.UserID, "tidak_puas")
+			gomega.Expect(err).To(gomega.MatchError(gorm.ErrRecordNotFound))
+
+			err = UpdateComplaintSatisfaction(complaint.ID, complaint.UserID+1, "tidak_puas")
+			gomega.Expect(err).To(gomega.MatchError(gorm.ErrRecordNotFound))
+		})
+	})
+
+	ginkgo.Describe("Complaint deletion", func() {
+		ginkgo.It("should only delete complaints with a response and a valid satisfaction choice", func() {
+			incompleteComplaints := []*models.Complaint{
+				{
+					UserID:          21,
+					Fullname:        "Customer Two",
+					IDNumber:        "1234567890123456",
+					Email:           "customer2@example.com",
+					Phone:           "081234567890",
+					Description:     "Delayed service",
+					DateOfComplaint: time.Now(),
+				},
+				{
+					UserID:          22,
+					Fullname:        "Customer Three",
+					IDNumber:        "2234567890123456",
+					Email:           "customer3@example.com",
+					Phone:           "081234567890",
+					Description:     "Delayed service",
+					DateOfComplaint: time.Now(),
+					AdminResponse:   "We have reviewed your complaint.",
+				},
+				{
+					UserID:               23,
+					Fullname:             "Customer Four",
+					IDNumber:             "3234567890123456",
+					Email:                "customer4@example.com",
+					Phone:                "081234567890",
+					Description:          "Delayed service",
+					DateOfComplaint:      time.Now(),
+					CustomerSatisfaction: "puas",
+				},
+				{
+					UserID:               24,
+					Fullname:             "Customer Five",
+					IDNumber:             "4234567890123456",
+					Email:                "customer5@example.com",
+					Phone:                "081234567890",
+					Description:          "Delayed service",
+					DateOfComplaint:      time.Now(),
+					AdminResponse:        "We have reviewed your complaint.",
+					CustomerSatisfaction: "maybe",
+				},
+			}
+			for _, complaint := range incompleteComplaints {
+				err := db.DB.Create(complaint).Error
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				_, err = DeleteComplaint(complaint.ID)
+				gomega.Expect(err).To(gomega.MatchError(ErrComplaintNotReadyForDeletion))
+				gomega.Expect(db.DB.First(&models.Complaint{}, complaint.ID).Error).NotTo(gomega.HaveOccurred())
+			}
+
+			completed := &models.Complaint{
+				UserID:               22,
+				Fullname:             "Customer Six",
+				IDNumber:             "5234567890123456",
+				Email:                "customer6@example.com",
+				Phone:                "081234567890",
+				Description:          "Delayed service",
+				DateOfComplaint:      time.Now(),
+				AdminResponse:        "We have reviewed your complaint.",
+				CustomerSatisfaction: "tidak_puas",
+				AttachmentPath:       "/uploads/complaints/proof.pdf",
+			}
+			err := db.DB.Create(completed).Error
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+			attachmentPath, err := DeleteComplaint(completed.ID)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(attachmentPath).To(gomega.Equal(completed.AttachmentPath))
+			gomega.Expect(db.DB.First(&models.Complaint{}, completed.ID).Error).To(gomega.MatchError(gorm.ErrRecordNotFound))
 		})
 	})
 })

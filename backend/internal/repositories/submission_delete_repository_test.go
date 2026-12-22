@@ -77,11 +77,65 @@ func TestDeleteVerifiedSubmissionWithAuditDeletesRelatedRecords(t *testing.T) {
 	}
 }
 
+func TestDeleteVerifiedSubmissionWithAuditAllowsRejectedSubmission(t *testing.T) {
+	testDB := setupSubmissionDeleteDB(t)
+	customer, admin := createSubmissionDeleteUsers(t, testDB)
+	superadmin := createSubmissionDeleteSuperAdmin(t, testDB)
+
+	for index, actor := range []models.User{admin, superadmin} {
+		attachment := fmt.Sprintf("/uploads/submission-attachments/rejected-%d.pdf", index)
+		submission := createSubmissionDeleteRecord(t, testDB, customer.ID, "rejected", attachment)
+		sample := models.Sample{
+			SubmissionID:   submission.ID,
+			SampleCodeCust: fmt.Sprintf("REJECTED-%d", index),
+			TotalSample:    1,
+		}
+		if err := testDB.Create(&sample).Error; err != nil {
+			t.Fatal(err)
+		}
+		service := models.TestService{TestName: fmt.Sprintf("Rejected Test %d", index), UnitLab: "Lab"}
+		if err := testDB.Create(&service).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := testDB.Create(&models.TestRequest{
+			SampleID: sample.ID, TestServiceID: service.ID, PriceAtMoment: 100,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+
+		locations, err := DeleteVerifiedSubmissionWithAudit(
+			submission.ID, actor.ID, actor.Role, "Bersihkan data ditolak",
+			"127.0.0.1", "DELETE", "/api/admin/submissions/:id",
+		)
+		if err != nil {
+			t.Fatalf("delete rejected submission by %s: %v", actor.Role, err)
+		}
+		if len(locations) != 1 || locations[0] != attachment {
+			t.Fatalf("expected attachment location %q, got %v", attachment, locations)
+		}
+
+		var submissionCount int64
+		if err := testDB.Model(&models.Submission{}).Where("id = ?", submission.ID).Count(&submissionCount).Error; err != nil {
+			t.Fatal(err)
+		}
+		if submissionCount != 0 {
+			t.Fatalf("rejected submission %d should be deleted (actor=%s)", submission.ID, actor.Role)
+		}
+		var sampleCount int64
+		if err := testDB.Model(&models.Sample{}).Where("submission_id = ?", submission.ID).Count(&sampleCount).Error; err != nil {
+			t.Fatal(err)
+		}
+		if sampleCount != 0 {
+			t.Fatalf("samples for rejected submission %d should be deleted", submission.ID)
+		}
+	}
+}
+
 func TestDeleteVerifiedSubmissionWithAuditRejectsUnverifiedAndPaid(t *testing.T) {
 	testDB := setupSubmissionDeleteDB(t)
 	customer, admin := createSubmissionDeleteUsers(t, testDB)
 
-	for index, status := range []string{"pending_verification", "rejected", "pending"} {
+	for index, status := range []string{"pending_verification", "pending", "draft"} {
 		submission := createSubmissionDeleteRecord(t, testDB, customer.ID, status, "")
 		_, err := DeleteVerifiedSubmissionWithAudit(
 			submission.ID, admin.ID, admin.Role, "Test", "", "DELETE", "/api/admin/submissions/:id",

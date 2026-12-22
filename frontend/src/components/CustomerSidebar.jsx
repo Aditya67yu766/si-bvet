@@ -1,4 +1,5 @@
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { useState } from "react";
 import { clearAuth, getUser } from "../utils/auth";
 import logo from "../assets/logo.png";
 ​
@@ -61,6 +62,19 @@ const NAV_ITEMS = [
     ),
   },
   {
+    label: "Pengaduan",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+        strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5 flex-shrink-0">
+        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+      </svg>
+    ),
+    children: [
+      { to: "/customer/pengaduan", label: "Buat Pengaduan", end: true },
+      { to: "/customer/pengaduan/riwayat", label: "Riwayat Pengaduan" },
+    ],
+  },
+  {
     to: "/customer/profil",
     label: "Profil",
     icon: (
@@ -75,6 +89,10 @@ const NAV_ITEMS = [
 ​
 export default function CustomerSidebar({ isOpen, onClose }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [pengaduanExpanded, setPengaduanExpanded] = useState(
+    () => location.pathname.startsWith("/customer/pengaduan"),
+  );
   const user     = getUser();
 ​
   const handleLogout = () => {
@@ -112,9 +130,44 @@ export default function CustomerSidebar({ isOpen, onClose }) {
 ​
           {/* Navigasi */}
           <nav className="flex-1 py-4 px-3 space-y-0.5 overflow-y-auto">
-            {NAV_ITEMS.map((item) => (
+            {NAV_ITEMS.map((item) => item.children ? (
+              <div key={item.label}>
+                <button type="button"
+                  onClick={() => setPengaduanExpanded((expanded) => !expanded)}
+                  aria-expanded={pengaduanExpanded}
+                  aria-controls="customer-complaint-submenu"
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl
+                    text-sm font-semibold transition-colors
+                    ${location.pathname.startsWith("/customer/pengaduan")
+                      ? "bg-[#EEF0F8] text-[#233B6E]"
+                      : "text-[#233B6E] hover:bg-[#EEF0F8]"}`}>
+                  <span className="text-[#415F9D]">{item.icon}</span>
+                  <span className="flex-1 text-left whitespace-nowrap">{item.label}</span>
+                </button>
+                <div id="customer-complaint-submenu"
+                  className={`ml-6 pl-3 border-l border-[#233B6E]/15 space-y-0.5
+                    ${pengaduanExpanded ? "" : "hidden"}`}>
+                  {item.children.map((child) => (
+                    <NavLink
+                      key={child.to}
+                      to={child.to}
+                      end={child.end}
+                      className={({ isActive }) =>
+                        `block px-3 py-2 rounded-lg text-xs font-semibold
+                         transition-colors
+                         ${isActive
+                           ? "bg-[#1E3A5F] text-white shadow-sm"
+                           : "text-[#415F9D] hover:bg-[#EEF0F8] hover:text-[#233B6E]"
+                         }`
+                      }>
+                      {child.label}
+                    </NavLink>
+                  ))}
+                </div>
+              </div>
+            ) : (
               <NavLink
-                key={item.to}
+                key={item.label}
                 to={item.to}
                 className={({ isActive }) =>
                   `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold

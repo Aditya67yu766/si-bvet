@@ -14,6 +14,8 @@ const DELETABLE_STATUSES = new Set([
   "done",
   "completed",
   "selesai",
+  "rejected",
+  "ditolak",
 ]);
 
 function Spinner() {
@@ -80,9 +82,9 @@ export default function VerifiedSubmissionDeleteAction({ submission, onDeleted }
       <button
         type="button"
         onClick={() => { setIsOpen(true); setError(""); }}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-red-200
-          px-2.5 py-1.5 text-xs font-semibold text-red-600 transition-colors
-          hover:border-red-300 hover:bg-red-50"
+        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-red-600
+          transition-colors hover:bg-red-50 hover:text-red-700"
+        title="Hapus pengajuan"
         aria-label={`Hapus pengajuan ${submission.no_ticket ?? ""}`}
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
@@ -92,7 +94,6 @@ export default function VerifiedSubmissionDeleteAction({ submission, onDeleted }
           <path d="m19 6-1 14H6L5 6" />
           <path d="M10 11v5M14 11v5" />
         </svg>
-        Hapus
       </button>
 
       {isOpen && createPortal(

@@ -69,8 +69,9 @@ func UploadBimtekMagangPaymentProof(applicationID, userID uint, proofPath string
 		result := tx.Model(&models.BimtekMagangBilling{}).
 			Where("application_id = ? AND payment_status IN ?", applicationID, []string{"unpaid", "rejected"}).
 			Updates(map[string]interface{}{
-				"proof_payment":  proofPath,
-				"payment_status": "awaiting_verification",
+				"proof_payment":    proofPath,
+				"payment_status":   "awaiting_verification",
+				"rejection_reason": "",
 			})
 		if result.Error != nil {
 			return result.Error
@@ -88,8 +89,9 @@ func VerifyBimtekMagangPayment(applicationID uint, paidAt time.Time) error {
 			Where("application_id = ? AND payment_status = ? AND proof_payment <> ''",
 				applicationID, "awaiting_verification").
 			Updates(map[string]interface{}{
-				"payment_status": "paid",
-				"paid_at":        paidAt,
+				"payment_status":   "paid",
+				"paid_at":          paidAt,
+				"rejection_reason": "",
 			})
 		if result.Error != nil {
 			return result.Error
@@ -112,11 +114,14 @@ func VerifyBimtekMagangPayment(applicationID uint, paidAt time.Time) error {
 	})
 }
 
-func RejectBimtekMagangPayment(applicationID uint) error {
+func RejectBimtekMagangPayment(applicationID uint, reason string) error {
 	result := db.DB.Model(&models.BimtekMagangBilling{}).
 		Where("application_id = ? AND payment_status = ? AND proof_payment <> ''",
 			applicationID, "awaiting_verification").
-		Update("payment_status", "rejected")
+		Updates(map[string]interface{}{
+			"payment_status":   "rejected",
+			"rejection_reason": reason,
+		})
 	if result.Error != nil {
 		return result.Error
 	}

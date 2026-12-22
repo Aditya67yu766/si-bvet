@@ -11,6 +11,7 @@ var paidSubmissionDeletableStatuses = []string{
 	"approved", "awaiting_payment", "waiting_payment", "menunggu_pembayaran",
 	"in_process", "processed", "diproses", "payment_rejected",
 	"done", "completed", "selesai",
+	"rejected", "ditolak",
 }
 
 // GetPaidSubmissionsPaginated mengambil pengajuan sampel yang pembayarannya

@@ -7,6 +7,14 @@ export const getMySubmissions = () =>
 export const getMyBimtekMagangApplications = () =>
   apiFetch("/customer/bimtek-magang/my");
 
+export const getIndonesianPublicHolidays = () =>
+  apiFetch("/customer/bimtek-magang/holidays");
+
+export const getBimtekMagangDurationEstimate = (startDate, endDate) => {
+  const params = new URLSearchParams({ start_date: startDate, end_date: endDate });
+  return apiFetch(`/customer/bimtek-magang/working-days?${params}`);
+};
+
 export const getMyBimtekMagangReplyLetter = (id) =>
   apiFetch(`/customer/bimtek-magang/${id}/reply-letter`);
 
@@ -47,6 +55,13 @@ export const getLHU = (submissionId) =>
 // Complaint / Pengaduan
 export const getMyComplaints = () =>
   apiFetch("/customer/complaints");
+
+export const updateMyComplaintSatisfaction = (id, satisfaction) =>
+  apiFetch(`/customer/complaints/${id}/satisfaction`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ customer_satisfaction: satisfaction }),
+  });
 
 export const createComplaint = (data) =>
   apiFetch("/customer/complaints", {

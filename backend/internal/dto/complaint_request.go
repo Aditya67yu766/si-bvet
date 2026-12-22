@@ -8,8 +8,13 @@ type ComplaintRequest struct {
 	Description     string `json:"description" form:"description" binding:"required"`
 	Suggestion      string `json:"suggestion" form:"suggestion"`
 	DateOfComplaint string `json:"date_of_complaint" form:"date_of_complaint"`
+	UserID          uint   `json:"-" form:"-"`
 }
 
 type ComplaintResponseRequest struct {
 	AdminResponse string `json:"admin_response" binding:"required"`
+}
+
+type ComplaintSatisfactionRequest struct {
+	Satisfaction string `json:"customer_satisfaction" binding:"required,oneof=puas tidak_puas"`
 }

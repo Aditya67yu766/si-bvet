@@ -7,8 +7,47 @@ import (
 	"path/filepath"
 	"testing"
 
+	"si-bvet/internal/handlers"
+
 	"github.com/gin-gonic/gin"
 )
+
+func TestCreateComplaintRequiresCustomerAuthentication(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	RegisterRoutes(router, Dependencies{
+		AuthHandler:         &handlers.AuthHandler{},
+		SubmissionHandler:   &handlers.SubmissionHandler{},
+		AdminHandler:        &handlers.AdminHandler{},
+		ComplaintHandler:    &handlers.ComplaintHandler{},
+		FeedbackHandler:     &handlers.FeedbackHandler{},
+		NotificationHandler: &handlers.NotificationHandler{},
+		UserHandler:         &handlers.UserHandler{},
+		LHUHandler:          &handlers.LHUHandler{},
+		TestServiceHandler:  &handlers.TestServiceHandler{},
+		BillingHandler:      &handlers.BillingHandler{},
+		ActivityLogHandler:  &handlers.ActivityLogHandler{},
+		BimtekMagangHandler: &handlers.BimtekMagangHandler{},
+	})
+
+	for _, test := range []struct {
+		method     string
+		path       string
+		statusCode int
+	}{
+		{method: http.MethodPost, path: "/api/customer/complaints", statusCode: http.StatusUnauthorized},
+		{method: http.MethodGet, path: "/api/customer/complaints", statusCode: http.StatusUnauthorized},
+		{method: http.MethodPatch, path: "/api/customer/complaints/1/satisfaction", statusCode: http.StatusUnauthorized},
+		{method: http.MethodPost, path: "/api/complaints", statusCode: http.StatusNotFound},
+	} {
+		request := httptest.NewRequest(test.method, test.path, nil)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != test.statusCode {
+			t.Errorf("%s %s returned status %d, want %d", test.method, test.path, response.Code, test.statusCode)
+		}
+	}
+}
 
 func TestIsPrivateBillingProofPath(t *testing.T) {
 	tests := []struct {

@@ -2,9 +2,11 @@ package services
 
 import (
 	"bytes"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,6 +20,12 @@ import (
 	"github.com/xuri/excelize/v2"
 	"gorm.io/gorm"
 )
+
+// exportTemplateBytes is the exact workbook supplied for the sample export.
+// Keeping it embedded makes exports identical in every environment.
+//
+//go:embed PR187101262276.xlsx
+var exportTemplateBytes []byte
 
 type SubmissionServiceInterface interface {
 	Create(userID uint, req dto.SubmissionRequest) (models.Submission, error)
@@ -1418,7 +1426,380 @@ func GetSubmissionTrackingTimeline(
 	}, nil
 }
 
+// ExportSubmissionsExcel fills the supplied workbook template without
+// rebuilding its styles, dimensions, validations, or hidden lookup sheets.
 func ExportSubmissionsExcel(
+	req dto.ExportSubmissionRequest,
+	exportedBy string,
+) (*bytes.Buffer, error) {
+	submissions, err := repositories.GetSubmissionsForExport(req.SubmissionIDs, req.ExportAll)
+	if err != nil {
+		return nil, err
+	}
+
+	f, err := excelize.OpenReader(bytes.NewReader(exportTemplateBytes))
+	if err != nil {
+		return nil, fmt.Errorf("failed to open export template: %w", err)
+	}
+	defer f.Close()
+	sheet := "samplesmaster"
+	// The jenis_uji lookup sheet is no longer used. Remove it together with the
+	// defined name that points to it so Excel opens the workbook cleanly.
+	if index, err := f.GetSheetIndex("jenis_uji"); err == nil && index >= 0 {
+		if err := f.DeleteSheet("jenis_uji"); err != nil {
+			return nil, err
+		}
+	}
+	_ = f.DeleteDefinedName(&excelize.DefinedName{Name: "test_list"})
+	rows, err := f.GetRows(sheet)
+	if err != nil {
+		return nil, err
+	}
+	headerMap := resolveExportHeaderMap(rows)
+	// Delete Jenis Uji from right to left so all original template formatting
+	// remains attached to the corresponding columns.
+	if column, ok := findHeaderIndex(headerMap, []string{"testserviceid"}); ok {
+		columnName, _ := excelize.ColumnNumberToName(column + 1)
+		if err := f.RemoveCol(sheet, columnName); err != nil {
+			return nil, err
+		}
+		// RemoveCol shifts cells but leaves dropdown formulas pointing at the
+		// old coordinates. Re-align them so dependent dropdowns keep working.
+		if err := shiftSheetValidationColumns(f, sheet, column+1); err != nil {
+			return nil, err
+		}
+	}
+	rows, err = f.GetRows(sheet)
+	if err != nil {
+		return nil, err
+	}
+	headerMap = resolveExportHeaderMap(rows)
+	templateLastRow := len(rows)
+	tableColumns := 0
+	for _, col := range headerMap {
+		if col+1 > tableColumns {
+			tableColumns = col + 1
+		}
+	}
+	// Remember the per-column data styles (borders, number formats) from the
+	// template's first data row so extra rows can reuse them.
+	templateStyles := make([]int, tableColumns+1)
+	if templateLastRow >= 2 {
+		for col := 1; col <= tableColumns; col++ {
+			cell, _ := excelize.CoordinatesToCellName(col, 2)
+			styleID, styleErr := f.GetCellStyle(sheet, cell)
+			if styleErr != nil {
+				return nil, styleErr
+			}
+			templateStyles[col] = styleID
+		}
+	}
+	// Capture the hidden helper formulas (for example the specimen kingdom and
+	// ID lookup columns) from the template's first data row. They drive the
+	// dependent Specimen and Hewan / Species dropdowns and must be replicated
+	// for every exported row.
+	helperFormulas := map[int]string{}
+	if templateLastRow >= 2 {
+		for col := 1; col <= 40; col++ {
+			cell, _ := excelize.CoordinatesToCellName(col, 2)
+			formula, formulaErr := f.GetCellFormula(sheet, cell)
+			if formulaErr != nil {
+				return nil, formulaErr
+			}
+			if strings.TrimSpace(formula) != "" {
+				helperFormulas[col] = formula
+			}
+		}
+	}
+	// Remove sample/example rows while retaining row 1's original formatting.
+	for row := 2; row <= len(rows); row++ {
+		for col := 1; col <= 40; col++ {
+			cell, _ := excelize.CoordinatesToCellName(col, row)
+			if err := f.SetCellValue(sheet, cell, nil); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	row := 2
+	for _, submission := range submissions {
+		for _, sample := range submission.Samples {
+			values := map[string]interface{}{
+				"samplecodecust": sample.SampleCodeCust, "kodepool": "",
+				"specimengroup": sample.SpecimenGroup, "specimentype": sample.SpecimenType,
+				"species": sample.Species, "batch": "", "preservative": sample.Preservative,
+				"packaging": sample.Packaging, "productiondate": "", "expireddate": "",
+				"sex": sample.Sex, "age": strconv.FormatFloat(sample.Age, 'f', -1, 64), "unitage": sample.UnitAge,
+				"owner": sample.Owner, "locationsmpl": sample.LocationSmpl,
+				"isvaccinated": sample.IsVaccinated,
+			}
+			for key, value := range values {
+				if col, ok := findHeaderIndex(headerMap, []string{key}); ok {
+					cell, _ := excelize.CoordinatesToCellName(col+1, row)
+					if err := f.SetCellValue(sheet, cell, value); err != nil {
+						return nil, err
+					}
+				}
+			}
+			row++
+		}
+	}
+
+	lastDataRow := row - 1
+	// Restore helper formulas for every exported row so each row's dependent
+	// dropdowns reference its own Specimen Group / species lookup values.
+	for dataRow := 2; dataRow <= lastDataRow; dataRow++ {
+		for col, formula := range helperFormulas {
+			cell, _ := excelize.CoordinatesToCellName(col, dataRow)
+			if err := f.SetCellValue(sheet, cell, nil); err != nil {
+				return nil, err
+			}
+			adjusted := shiftFormulaRow(formula, 2, dataRow)
+			if err := f.SetCellFormula(sheet, cell, adjusted); err != nil {
+				return nil, err
+			}
+		}
+	}
+	// Extend the template validation ranges when the export contains more rows
+	// than the template's example rows.
+	if err := expandSheetValidationRows(f, sheet, lastDataRow); err != nil {
+		return nil, err
+	}
+	// Copy template data styles to rows beyond the template so borders and
+	// number formats always follow the exported data rows.
+	if templateLastRow >= 2 && lastDataRow > templateLastRow {
+		for col := 1; col <= tableColumns; col++ {
+			styleID := templateStyles[col]
+			if styleID == 0 {
+				continue
+			}
+			startCell, _ := excelize.CoordinatesToCellName(col, templateLastRow+1)
+			endCell, _ := excelize.CoordinatesToCellName(col, lastDataRow)
+			if err := f.SetCellStyle(sheet, startCell, endCell, styleID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	// Remove borders/formatting from unused template rows so borders only
+	// surround rows that actually contain written sample data.
+	for r := lastDataRow + 1; r <= templateLastRow; r++ {
+		if r < 2 {
+			continue
+		}
+		for col := 1; col <= 40; col++ {
+			cell, _ := excelize.CoordinatesToCellName(col, r)
+			if err := f.SetCellStyle(sheet, cell, cell, 0); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	calcMode := "auto"
+	fullCalcOnLoad := true
+	if err := f.SetCalcProps(&excelize.CalcPropsOptions{
+		CalcMode:       &calcMode,
+		FullCalcOnLoad: &fullCalcOnLoad,
+	}); err != nil {
+		return nil, err
+	}
+
+	buf := new(bytes.Buffer)
+	if err := f.Write(buf); err != nil {
+		return nil, err
+	}
+	return buf, nil
+}
+
+var cellRefPattern = regexp.MustCompile(`(\$?)([A-Z]{1,3})(\$?)(\d+)`)
+
+// shiftSheetValidationColumns rewrites A1 references in dropdown formulas that
+// point to the right of removedColumn, matching the shift done by RemoveCol.
+func shiftSheetValidationColumns(f *excelize.File, sheet string, removedColumn int) error {
+	validations, err := f.GetDataValidations(sheet)
+	if err != nil {
+		return err
+	}
+	for _, validation := range validations {
+		formula1 := shiftFormulaColumns(validation.Formula1, removedColumn)
+		formula2 := shiftFormulaColumns(validation.Formula2, removedColumn)
+		if formula1 == validation.Formula1 && formula2 == validation.Formula2 {
+			continue
+		}
+		// AddDataValidation writes the formula as raw inner XML, while
+		// GetDataValidations returns an unescaped formula. Escape it again so
+		// characters such as "<>" don't corrupt the worksheet XML.
+		validation.Formula1 = escapeDataValidationFormula(formula1)
+		validation.Formula2 = escapeDataValidationFormula(formula2)
+		if err := f.DeleteDataValidation(sheet, validation.Sqref); err != nil {
+			return err
+		}
+		if err := f.AddDataValidation(sheet, validation); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var dataValidationEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+func escapeDataValidationFormula(formula string) string {
+	return dataValidationEscaper.Replace(formula)
+}
+
+func shiftFormulaColumns(formula string, removedColumn int) string {
+	if formula == "" || removedColumn <= 0 {
+		return formula
+	}
+	return cellRefPattern.ReplaceAllStringFunc(formula, func(match string) string {
+		parts := cellRefPattern.FindStringSubmatch(match)
+		column, err := excelize.ColumnNameToNumber(parts[2])
+		if err != nil || column <= removedColumn {
+			return match
+		}
+		shifted, err := excelize.ColumnNumberToName(column - 1)
+		if err != nil {
+			return match
+		}
+		return parts[1] + shifted + parts[3] + parts[4]
+	})
+}
+
+// shiftFormulaRow rewrites relative row references pointing at fromRow so a
+// formula copied from the template's sample row applies to toRow instead.
+func shiftFormulaRow(formula string, fromRow, toRow int) string {
+	if formula == "" || fromRow <= 0 || toRow <= 0 || fromRow == toRow {
+		return formula
+	}
+	return cellRefPattern.ReplaceAllStringFunc(formula, func(match string) string {
+		parts := cellRefPattern.FindStringSubmatch(match)
+		row, err := strconv.Atoi(parts[4])
+		if err != nil || row != fromRow {
+			return match
+		}
+		return parts[1] + parts[2] + parts[3] + strconv.Itoa(toRow)
+	})
+}
+
+// expandSheetValidationRows extends list/date/number validation ranges down to
+// lastDataRow, keeping the relative helper-row formula behaviour per row.
+func expandSheetValidationRows(f *excelize.File, sheet string, lastDataRow int) error {
+	if lastDataRow < 1 {
+		return nil
+	}
+	validations, err := f.GetDataValidations(sheet)
+	if err != nil {
+		return err
+	}
+	for _, validation := range validations {
+		expanded, changed := expandSqrefRows(validation.Sqref, lastDataRow)
+		if !changed {
+			continue
+		}
+		oldSqref := validation.Sqref
+		validation.Sqref = expanded
+		validation.Formula1 = escapeDataValidationFormula(validation.Formula1)
+		validation.Formula2 = escapeDataValidationFormula(validation.Formula2)
+		if err := f.DeleteDataValidation(sheet, oldSqref); err != nil {
+			return err
+		}
+		if err := f.AddDataValidation(sheet, validation); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func expandSqrefRows(sqref string, lastDataRow int) (string, bool) {
+	fields := strings.Fields(sqref)
+	if len(fields) == 0 {
+		return sqref, false
+	}
+	changed := false
+	for i, field := range fields {
+		parts := strings.SplitN(field, ":", 2)
+		startCol, startRow, err := excelize.CellNameToCoordinates(parts[0])
+		if err != nil {
+			continue
+		}
+		endCol, endRow := startCol, startRow
+		if len(parts) == 2 {
+			endCol, endRow, err = excelize.CellNameToCoordinates(parts[1])
+			if err != nil {
+				continue
+			}
+		}
+		if lastDataRow <= endRow {
+			continue
+		}
+		endRow = lastDataRow
+		startName, err := excelize.CoordinatesToCellName(startCol, startRow)
+		if err != nil {
+			continue
+		}
+		endName, err := excelize.CoordinatesToCellName(endCol, endRow)
+		if err != nil {
+			continue
+		}
+		fields[i] = startName + ":" + endName
+		changed = true
+	}
+	if !changed {
+		return sqref, false
+	}
+	return strings.Join(fields, " "), true
+}
+
+func resolveExportHeaderMap(rows [][]string) map[string]int {
+	result := map[string]int{}
+	if len(rows) == 0 {
+		return result
+	}
+	for index, value := range rows[0] {
+		key := normalizeHeader(value)
+		switch key {
+		case "kodesampel":
+			result["samplecodecust"] = index
+		case "kodepool":
+			result["kodepool"] = index
+		case "specimengroup":
+			result["specimengroup"] = index
+		case "specimen":
+			result["specimentype"] = index
+		case "hewanspecies":
+			result["species"] = index
+		case "batch":
+			result["batch"] = index
+		case "pengawet":
+			result["preservative"] = index
+		case "kemasan":
+			result["packaging"] = index
+		case "tanggalproduksi":
+			result["productiondate"] = index
+		case "tanggalkadaluarsa", "tanggalkedaluwarsa":
+			result["expireddate"] = index
+		case "jeniskelamin":
+			result["sex"] = index
+		case "umur":
+			result["age"] = index
+		case "unitumur":
+			result["unitage"] = index
+		case "pemilikhewan":
+			result["owner"] = index
+		case "lokasisampel":
+			result["locationsmpl"] = index
+		case "telahdivaksin":
+			result["isvaccinated"] = index
+		case "jenisuji":
+			result["testserviceid"] = index
+		}
+	}
+	return result
+}
+
+// ExportSubmissionsExcelLegacy is retained for reference while old exported
+// workbooks are still being inspected. New callers must use the template
+// compatible ExportSubmissionsExcel above.
+func ExportSubmissionsExcelLegacy(
 	req dto.ExportSubmissionRequest,
 	exportedBy string,
 ) (*bytes.Buffer, error) {
@@ -1877,7 +2258,7 @@ type headerSpec struct {
 
 func resolveSampleTemplateHeaderMap(rows [][]string) (map[string]int, int, error) {
 	headerSpecs := []headerSpec{
-		{canonical: "samplecodecust", aliases: []string{"samplecodecust", "samplecodecustomer", "samplecode", "sample code cust", "sample code customer", "kode sampel", "kodesampelcustomer"}},
+		{canonical: "samplecodecust", aliases: []string{"samplecodecust", "samplecodecustomer", "samplecode", "sample code cust", "sample code customer", "kode sampel", "kodesampel", "kodesampelcustomer"}},
 		{canonical: "samplemodel", aliases: []string{"samplemodel", "sample model", "model sampel"}},
 		{canonical: "specimengroup", aliases: []string{"specimengroup", "specimen group", "kelompokspesimen"}},
 		{canonical: "specimentype", aliases: []string{"specimentype", "specimen", "jenisspesimen"}},
@@ -1951,8 +2332,7 @@ func resolveSampleTemplateHeaderMap(rows [][]string) (map[string]int, int, error
 	}
 
 	for _, required := range []headerSpec{
-		{canonical: "samplecodecust", aliases: []string{"samplecodecust", "samplecodecustomer", "samplecode", "sample code cust", "sample code customer", "kode sampel", "kodesampelcustomer"}},
-		{canonical: "samplemodel", aliases: []string{"samplemodel", "sample model", "model sampel"}},
+		{canonical: "samplecodecust", aliases: []string{"samplecodecust", "samplecodecustomer", "samplecode", "sample code cust", "sample code customer", "kode sampel", "kodesampel", "kodesampelcustomer"}},
 	} {
 		if _, ok := findHeaderIndex(bestHeaderMap, required.aliases); !ok {
 			return nil, -1, fmt.Errorf("missing required column: %s", required.canonical)

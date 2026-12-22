@@ -6,6 +6,8 @@ import {
 } from "../../services/adminServices";
 import { apiFetch } from "../../services/api";
 import { resolveFileUrl } from "../../utils/fileUrl";
+import { formatRupiahInput, parseRupiahInput } from "../../utils/rupiahInput";
+import RupiahInput from "../../components/RupiahInput";
 
 const STATUS_CONFIG = {
   approved:              { label: "Disetujui",                      bg: "bg-orange-100", text: "text-orange-700", dot: "bg-orange-500",  order: 0 },
@@ -453,7 +455,7 @@ function DetailProses({ submission: initialSub, onBack, onUpdated }) {
             setBilling(b);
             setBillForm({
               ebilling_code:   b.ebilling_code   ?? "",
-              total_amount:    String(b.total_amount ?? ""),
+              total_amount:    formatRupiahInput(b.total_amount ?? ""),
               no_registration: b.no_registration ?? "",
               no_epi:          b.no_epi          ?? "",
             });
@@ -468,11 +470,15 @@ function DetailProses({ submission: initialSub, onBack, onUpdated }) {
     e.preventDefault();
     if (!billForm.ebilling_code) { setErr("Kode e-billing wajib diisi."); return; }
     if (!billForm.total_amount)  { setErr("Total tagihan wajib diisi."); return; }
+    const totalAmount = parseRupiahInput(billForm.total_amount);
+    if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+      setErr("Total tagihan harus berupa angka lebih dari 0."); return;
+    }
     setSavingBill(true); setErr(""); setOk("");
     try {
       const body = {
         ebilling_code:   billForm.ebilling_code,
-        total_amount:    Number(billForm.total_amount),
+        total_amount:    totalAmount,
         no_registration: billForm.no_registration,
         no_epi:          billForm.no_epi,
       };
@@ -621,7 +627,7 @@ function DetailProses({ submission: initialSub, onBack, onUpdated }) {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {[
                         { key: "ebilling_code",   label: "Kode e-Billing",     req: true, ph: "EB-001" },
-                        { key: "total_amount",    label: "Total Tagihan (Rp)", req: true, ph: "250000", type: "number" },
+                        { key: "total_amount",    label: "Total Tagihan (Rp)", req: true, ph: "250.000", type: "rupiah" },
                         { key: "no_registration", label: "No. Registrasi",     ph: "REG-001" },
                         { key: "no_epi",          label: "No. EPI",            ph: "EPI-001" },
                       ].map(f => (
@@ -629,10 +635,17 @@ function DetailProses({ submission: initialSub, onBack, onUpdated }) {
                           <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">
                             {f.label}{f.req && <span className="text-red-400 ml-0.5">*</span>}
                           </label>
-                          <input type={f.type ?? "text"} value={billForm[f.key]}
-                            onChange={e => setBillForm(p => ({ ...p, [f.key]: e.target.value }))}
-                            placeholder={f.ph}
-                            className="w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#233B6E]/25 focus:border-[#233B6E]" />
+                          {f.type === "rupiah" ? (
+                            <RupiahInput value={billForm[f.key]}
+                              onChange={val => setBillForm(p => ({ ...p, [f.key]: val }))}
+                              placeholder={f.ph}
+                              className="w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#233B6E]/25 focus:border-[#233B6E]" />
+                          ) : (
+                            <input type={f.type ?? "text"} value={billForm[f.key]}
+                              onChange={e => setBillForm(p => ({ ...p, [f.key]: e.target.value }))}
+                              placeholder={f.ph}
+                              className="w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#233B6E]/25 focus:border-[#233B6E]" />
+                          )}
                         </div>
                       ))}
                     </div>

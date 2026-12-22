@@ -90,6 +90,18 @@ func (s *S3DocumentStorage) SaveComplaintAttachment(ctx context.Context, fileHea
 	return s.saveMultipartFile(ctx, "complaints", fileHeader)
 }
 
+func (s *S3DocumentStorage) DeleteComplaintAttachment(ctx context.Context, location string) error {
+	bucketName, objectKey, ok := parseS3Location(location)
+	if !ok || bucketName != s.bucketName || !isComplaintObjectName(objectKey) {
+		return fmt.Errorf("invalid or unsupported S3 complaint attachment location")
+	}
+	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+		Bucket: aws.String(s.bucketName),
+		Key:    aws.String(objectKey),
+	})
+	return err
+}
+
 func (s *S3DocumentStorage) SaveLHUFile(ctx context.Context, fileHeader *multipart.FileHeader) (string, error) {
 	return s.saveMultipartFile(ctx, "lhu", fileHeader)
 }

@@ -12,6 +12,7 @@ import (
 	"si-bvet/internal/dto"
 	"si-bvet/internal/handlers"
 	"si-bvet/internal/models"
+	"si-bvet/internal/repositories"
 
 	"github.com/gin-gonic/gin"
 	. "github.com/onsi/ginkgo/v2"
@@ -24,14 +25,27 @@ type MockComplaintService struct {
 	createFilePath string
 	createErr      error
 
-	getAllCalled bool
-	getAllResult []models.Complaint
-	getAllErr    error
+	getAllCalled  bool
+	getAllResult  []models.Complaint
+	getAllErr     error
+	getMineCalled bool
+	getMineUserID uint
+	getMineResult []models.Complaint
+	getMineErr    error
 
-	updateCalled bool
-	updateID     uint
-	updateMessage string
-	updateErr    error
+	updateCalled       bool
+	updateID           uint
+	updateMessage      string
+	updateErr          error
+	satisfactionCalled bool
+	satisfactionID     uint
+	satisfactionUserID uint
+	satisfactionValue  string
+	satisfactionErr    error
+	deleteCalled       bool
+	deleteID           uint
+	deletePath         string
+	deleteErr          error
 }
 
 var _ handlers.ComplaintServiceInterface = (*MockComplaintService)(nil)
@@ -46,6 +60,26 @@ func (m *MockComplaintService) CreateComplaint(req dto.ComplaintRequest, filePat
 func (m *MockComplaintService) GetAllComplaints() ([]models.Complaint, error) {
 	m.getAllCalled = true
 	return m.getAllResult, m.getAllErr
+}
+
+func (m *MockComplaintService) GetComplaintsByUserID(userID uint) ([]models.Complaint, error) {
+	m.getMineCalled = true
+	m.getMineUserID = userID
+	return m.getMineResult, m.getMineErr
+}
+
+func (m *MockComplaintService) UpdateComplaintSatisfaction(id, userID uint, satisfaction string) error {
+	m.satisfactionCalled = true
+	m.satisfactionID = id
+	m.satisfactionUserID = userID
+	m.satisfactionValue = satisfaction
+	return m.satisfactionErr
+}
+
+func (m *MockComplaintService) DeleteComplaint(id uint) (string, error) {
+	m.deleteCalled = true
+	m.deleteID = id
+	return m.deletePath, m.deleteErr
 }
 
 func (m *MockComplaintService) UpdateComplaintResponse(id uint, response string) error {
@@ -93,7 +127,10 @@ var _ = Describe("ComplaintHandler", func() {
 
 	Describe("CreateComplaint", func() {
 		It("should create a complaint with an attachment", func() {
-			router.POST("/complaints", handler.CreateComplaint)
+			router.POST("/complaints", func(c *gin.Context) {
+				c.Set("user_id", uint(17))
+				handler.CreateComplaint(c)
+			})
 			uploadDir := filepath.Join("..", "uploads", "complaints")
 			Expect(os.MkdirAll(uploadDir, 0o755)).To(Succeed())
 
@@ -113,11 +150,30 @@ var _ = Describe("ComplaintHandler", func() {
 			Expect(mockService.createCalled).To(BeTrue())
 			Expect(mockService.createReq.Fullname).To(Equal("John Doe"))
 			Expect(mockService.createReq.Description).To(Equal("Service is slow"))
+			Expect(mockService.createReq.UserID).To(Equal(uint(17)))
 			Expect(mockService.createFilePath).To(HaveSuffix("proof.pdf"))
 
 			if mockService.createFilePath != "" {
 				_ = os.Remove(mockService.createFilePath)
 			}
+		})
+	})
+
+	Describe("GetMyComplaints", func() {
+		It("should only request complaints for the authenticated customer", func() {
+			mockService.getMineResult = []models.Complaint{{ID: 1, UserID: 17, Fullname: "Jane Doe"}}
+			router.GET("/complaints", func(c *gin.Context) {
+				c.Set("user_id", uint(17))
+				handler.GetMyComplaints(c)
+			})
+
+			req := httptest.NewRequest(http.MethodGet, "/complaints", nil)
+			router.ServeHTTP(w, req)
+
+			Expect(w.Code).To(Equal(http.StatusOK))
+			Expect(mockService.getMineCalled).To(BeTrue())
+			Expect(mockService.getMineUserID).To(Equal(uint(17)))
+			Expect(w.Body.String()).To(ContainSubstring("Jane Doe"))
 		})
 	})
 
@@ -132,6 +188,36 @@ var _ = Describe("ComplaintHandler", func() {
 			Expect(w.Code).To(Equal(http.StatusOK))
 			Expect(w.Body.String()).To(ContainSubstring("Jane Doe"))
 			Expect(mockService.getAllCalled).To(BeTrue())
+		})
+	})
+
+	Describe("DeleteComplaint", func() {
+		It("should delete a completed complaint", func() {
+			router.DELETE("/complaints/:id", handler.DeleteComplaint)
+			req := httptest.NewRequest(http.MethodDelete, "/complaints/7", nil)
+			router.ServeHTTP(w, req)
+
+			Expect(w.Code).To(Equal(http.StatusOK))
+			Expect(mockService.deleteCalled).To(BeTrue())
+			Expect(mockService.deleteID).To(Equal(uint(7)))
+		})
+
+		It("should reject an invalid complaint ID", func() {
+			router.DELETE("/complaints/:id", handler.DeleteComplaint)
+			req := httptest.NewRequest(http.MethodDelete, "/complaints/invalid", nil)
+			router.ServeHTTP(w, req)
+
+			Expect(w.Code).To(Equal(http.StatusBadRequest))
+			Expect(mockService.deleteCalled).To(BeFalse())
+		})
+
+		It("should reject complaints that are not ready to delete", func() {
+			mockService.deleteErr = repositories.ErrComplaintNotReadyForDeletion
+			router.DELETE("/complaints/:id", handler.DeleteComplaint)
+			req := httptest.NewRequest(http.MethodDelete, "/complaints/7", nil)
+			router.ServeHTTP(w, req)
+
+			Expect(w.Code).To(Equal(http.StatusConflict))
 		})
 	})
 
@@ -151,6 +237,41 @@ var _ = Describe("ComplaintHandler", func() {
 			Expect(mockService.updateCalled).To(BeTrue())
 			Expect(mockService.updateID).To(Equal(uint(7)))
 			Expect(mockService.updateMessage).To(Equal("We have reviewed it"))
+		})
+	})
+
+	Describe("UpdateMyComplaintSatisfaction", func() {
+		It("should save the authenticated customer's satisfaction choice", func() {
+			router.PATCH("/complaints/:id/satisfaction", func(c *gin.Context) {
+				c.Set("user_id", uint(17))
+				handler.UpdateMyComplaintSatisfaction(c)
+			})
+
+			body := []byte(`{"customer_satisfaction":"puas"}`)
+			req := httptest.NewRequest(http.MethodPatch, "/complaints/7/satisfaction", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			router.ServeHTTP(w, req)
+
+			Expect(w.Code).To(Equal(http.StatusOK))
+			Expect(mockService.satisfactionCalled).To(BeTrue())
+			Expect(mockService.satisfactionID).To(Equal(uint(7)))
+			Expect(mockService.satisfactionUserID).To(Equal(uint(17)))
+			Expect(mockService.satisfactionValue).To(Equal("puas"))
+		})
+
+		It("should reject invalid satisfaction choices", func() {
+			router.PATCH("/complaints/:id/satisfaction", func(c *gin.Context) {
+				c.Set("user_id", uint(17))
+				handler.UpdateMyComplaintSatisfaction(c)
+			})
+
+			body := []byte(`{"customer_satisfaction":"maybe"}`)
+			req := httptest.NewRequest(http.MethodPatch, "/complaints/7/satisfaction", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			router.ServeHTTP(w, req)
+
+			Expect(w.Code).To(Equal(http.StatusBadRequest))
+			Expect(mockService.satisfactionCalled).To(BeFalse())
 		})
 	})
 })

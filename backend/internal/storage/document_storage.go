@@ -37,6 +37,10 @@ type DocumentStorage interface {
 	DeleteSubmissionFiles(ctx context.Context, locations []string) (int, error)
 }
 
+type ComplaintAttachmentDeleter interface {
+	DeleteComplaintAttachment(ctx context.Context, location string) error
+}
+
 // MaxSampleTemplateFileSize membatasi ukuran berkas template Excel yang dibaca
 // dari penyimpanan agar tidak memakan memori berlebihan.
 const MaxSampleTemplateFileSize = 20 * 1024 * 1024
@@ -121,6 +125,21 @@ func (s *LocalDocumentStorage) SaveBimtekMagangPaymentProof(ctx context.Context,
 
 func (s *LocalDocumentStorage) SaveComplaintAttachment(ctx context.Context, fileHeader *multipart.FileHeader) (string, error) {
 	return s.saveMultipartFile(ctx, "complaints", fileHeader)
+}
+
+func (s *LocalDocumentStorage) DeleteComplaintAttachment(ctx context.Context, location string) error {
+	_ = ctx
+	if strings.TrimSpace(location) == "" {
+		return nil
+	}
+	filePath, err := s.localComplaintFilePath(location)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(filePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func (s *LocalDocumentStorage) SaveLHUFile(ctx context.Context, fileHeader *multipart.FileHeader) (string, error) {
@@ -367,6 +386,61 @@ func (s *LocalDocumentStorage) localSubmissionFilePath(location string) (string,
 	return filePath, nil
 }
 
+func (s *LocalDocumentStorage) localComplaintFilePath(location string) (string, error) {
+	var relativePath string
+	switch {
+	case strings.HasPrefix(location, "/uploads/"):
+		relativePath = strings.TrimPrefix(location, "/uploads/")
+	case strings.HasPrefix(filepath.ToSlash(location), "internal/uploads/"):
+		relativePath = strings.TrimPrefix(filepath.ToSlash(location), "internal/uploads/")
+	case strings.HasPrefix(filepath.ToSlash(location), "uploads/"):
+		relativePath = strings.TrimPrefix(filepath.ToSlash(location), "uploads/")
+	default:
+		return "", fmt.Errorf("invalid local complaint attachment location")
+	}
+
+	cleanPath := filepath.Clean(filepath.FromSlash(relativePath))
+	normalizedPath := filepath.ToSlash(cleanPath)
+	if filepath.IsAbs(cleanPath) || normalizedPath != filepath.ToSlash(filepath.FromSlash(relativePath)) ||
+		strings.HasPrefix(normalizedPath, "../") || !hasUploadDirectory(normalizedPath, "complaints") {
+		return "", fmt.Errorf("invalid local complaint attachment location")
+	}
+
+	baseDir, err := filepath.Abs(s.baseDir)
+	if err != nil {
+		return "", err
+	}
+	filePath := filepath.Join(baseDir, cleanPath)
+	relativeToBase, err := filepath.Rel(baseDir, filePath)
+	if err != nil || relativeToBase == ".." || strings.HasPrefix(relativeToBase, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("local complaint attachment is outside the upload directory")
+	}
+	info, err := os.Lstat(filePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return filePath, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("local complaint attachment is not a regular file")
+	}
+	resolvedBase, err := filepath.EvalSymlinks(baseDir)
+	if err != nil {
+		return "", err
+	}
+	resolvedFile, err := filepath.EvalSymlinks(filePath)
+	if err != nil {
+		return "", err
+	}
+	resolvedRelative, err := filepath.Rel(resolvedBase, resolvedFile)
+	if err != nil || resolvedRelative == ".." ||
+		strings.HasPrefix(resolvedRelative, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("local complaint attachment resolves outside the upload directory")
+	}
+	return filePath, nil
+}
+
 func (s *LocalDocumentStorage) localBimtekMagangFilePath(location string) (string, error) {
 	var relativePath string
 	switch {
@@ -547,6 +621,18 @@ func (s *GCSDocumentStorage) SaveComplaintAttachment(ctx context.Context, fileHe
 	return s.saveMultipartFile(ctx, "complaints", fileHeader)
 }
 
+func (s *GCSDocumentStorage) DeleteComplaintAttachment(ctx context.Context, location string) error {
+	bucketName, objectName, ok := parseGCSLocation(location)
+	if !ok || bucketName != s.bucketName || !isComplaintObjectName(objectName) {
+		return fmt.Errorf("invalid or unsupported GCS complaint attachment location")
+	}
+	err := s.client.Bucket(bucketName).Object(objectName).Delete(ctx)
+	if errors.Is(err, storage.ErrObjectNotExist) {
+		return nil
+	}
+	return err
+}
+
 func (s *GCSDocumentStorage) SaveLHUFile(ctx context.Context, fileHeader *multipart.FileHeader) (string, error) {
 	return s.saveMultipartFile(ctx, "lhu", fileHeader)
 }
@@ -699,6 +785,14 @@ func isSubmissionObjectName(objectName string) bool {
 	return strings.HasPrefix(objectName, "submission-attachments/") ||
 		strings.HasPrefix(objectName, "billing-proofs/") ||
 		strings.HasPrefix(objectName, "lhu/")
+}
+
+func isComplaintObjectName(objectName string) bool {
+	if path.IsAbs(objectName) || path.Clean(objectName) != objectName {
+		return false
+	}
+	return strings.HasPrefix(objectName, "complaints/") &&
+		len(objectName) > len("complaints/")
 }
 
 func hasUploadDirectory(filePath string, directories ...string) bool {

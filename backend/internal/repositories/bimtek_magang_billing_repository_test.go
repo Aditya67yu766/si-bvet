@@ -66,6 +66,35 @@ func TestBimtekMagangBillingLifecycle(t *testing.T) {
 	if err := UploadBimtekMagangPaymentProof(application.ID, user.ID, "billing-proofs/proof.png"); err != nil {
 		t.Fatal(err)
 	}
+	if err := RejectBimtekMagangPayment(application.ID, "Nominal transfer tidak sesuai dengan tagihan"); err != nil {
+		t.Fatal(err)
+	}
+
+	var rejectedBilling models.BimtekMagangBilling
+	if err := testDB.Where("application_id = ?", application.ID).First(&rejectedBilling).Error; err != nil {
+		t.Fatal(err)
+	}
+	if rejectedBilling.PaymentStatus != "rejected" {
+		t.Fatalf("expected rejected status, got %q", rejectedBilling.PaymentStatus)
+	}
+	if rejectedBilling.RejectionReason != "Nominal transfer tidak sesuai dengan tagihan" {
+		t.Fatalf("expected rejection reason to be saved, got %q", rejectedBilling.RejectionReason)
+	}
+
+	if err := UploadBimtekMagangPaymentProof(application.ID, user.ID, "billing-proofs/proof-2.png"); err != nil {
+		t.Fatal(err)
+	}
+	var resubmittedBilling models.BimtekMagangBilling
+	if err := testDB.Where("application_id = ?", application.ID).First(&resubmittedBilling).Error; err != nil {
+		t.Fatal(err)
+	}
+	if resubmittedBilling.PaymentStatus != "awaiting_verification" {
+		t.Fatalf("expected awaiting_verification status after re-upload, got %q", resubmittedBilling.PaymentStatus)
+	}
+	if resubmittedBilling.RejectionReason != "" {
+		t.Fatalf("expected rejection reason to be cleared after re-upload, got %q", resubmittedBilling.RejectionReason)
+	}
+
 	if err := VerifyBimtekMagangPayment(application.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}

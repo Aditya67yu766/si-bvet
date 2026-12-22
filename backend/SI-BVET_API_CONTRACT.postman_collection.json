@@ -696,6 +696,50 @@
               "body": "{\n  \"error\": \"Invalid or expired token\"\n}"
             }
           ]
+        },
+        {
+          "name": "Rate Complaint Resolution",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_customer}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_satisfaction\": \"puas\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{base_url}}/customer/complaints/{{complaint_id}}/satisfaction",
+            "description": "Save the customer's satisfaction choice once after the complaint has been answered. Allowed values: puas, tidak_puas. The choice cannot be changed after saving."
+          },
+          "response": [
+            {
+              "name": "Success",
+              "originalRequest": {},
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"message\": \"Complaint satisfaction saved successfully\"\n}"
+            }
+          ]
         }
       ]
     },

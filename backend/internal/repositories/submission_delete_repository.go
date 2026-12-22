@@ -175,7 +175,8 @@ func isVerifiedSubmissionStatus(status string) bool {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "approved", "awaiting_payment", "waiting_payment", "menunggu_pembayaran",
 		"in_process", "processed", "diproses", "payment_rejected",
-		"done", "completed", "selesai":
+		"done", "completed", "selesai",
+		"rejected", "ditolak":
 		return true
 	default:
 		return false
