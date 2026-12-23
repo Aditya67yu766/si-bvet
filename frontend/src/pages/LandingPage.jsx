@@ -49,6 +49,12 @@ const SERVICES = [
     desc: "Sampaikan penilaian dan kepuasan Anda terhadap layanan BVET secara langsung. Tidak perlu login.",
     icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="w-7 h-7"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>,
   },
+  {
+    title: "Pantau Penyakit",
+    desc: "Lihat informasi penyakit hewan dan peta sebaran penyakit di berbagai wilayah.",
+    href: "https://dashboard-analisis-dan-geospasial-i.vercel.app/",
+    icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="w-7 h-7"><path d="M20.2 10.2c0 5.1-8.2 11.3-8.2 11.3S3.8 15.3 3.8 10.2a8.2 8.2 0 1 1 16.4 0Z"/><circle cx="12" cy="10" r="2.7"/></svg>,
+  },
 ];
 
 const STEPS = [
