@@ -1,8 +1,8 @@
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
-import { clearAuth, getUser } from "../utils/auth";
+import { clearAuth } from "../utils/auth";
 import logo from "../assets/logo.png";
-​
+
 const NAV_ITEMS = [
   {
     to: "/customer/beranda",
@@ -16,8 +16,8 @@ const NAV_ITEMS = [
     ),
   },
   {
-    to: "/customer/bimtek-magang",
     label: "BIMTEK / Magang",
+    submenuId: "bimtek-magang",
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
         strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5 flex-shrink-0">
@@ -25,6 +25,10 @@ const NAV_ITEMS = [
         <path d="M6 12v5c3 3 9 3 12 0v-5"/>
       </svg>
     ),
+    children: [
+      { to: "/customer/bimtek-magang", label: "Pengajuan", end: true },
+      { to: "/customer/bimtek-magang/riwayat", label: "Riwayat" },
+    ],
   },
   {
     to: "/customer/katalog-pengujian",
@@ -69,6 +73,7 @@ const NAV_ITEMS = [
         <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
       </svg>
     ),
+    submenuId: "pengaduan",
     children: [
       { to: "/customer/pengaduan", label: "Buat Pengaduan", end: true },
       { to: "/customer/pengaduan/riwayat", label: "Riwayat Pengaduan" },
@@ -86,20 +91,21 @@ const NAV_ITEMS = [
     ),
   },
 ];
-​
+
 export default function CustomerSidebar({ isOpen, onClose }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const [pengaduanExpanded, setPengaduanExpanded] = useState(
-    () => location.pathname.startsWith("/customer/pengaduan"),
+  const [expandedMenus, setExpandedMenus] = useState(
+    () => ({
+      "bimtek-magang": location.pathname.startsWith("/customer/bimtek-magang"),
+      pengaduan: location.pathname.startsWith("/customer/pengaduan"),
+    }),
   );
-  const user     = getUser();
-​
   const handleLogout = () => {
     clearAuth();
     navigate("/login", { replace: true });
   };
-​
+
   return (
     <>
       {/* Backdrop overlay — tampil di mobile saat sidebar terbuka */}
@@ -109,7 +115,7 @@ export default function CustomerSidebar({ isOpen, onClose }) {
           className="fixed inset-0 bg-black/40 z-40 lg:hidden"
         />
       )}
-​
+
       {/* Sidebar — mobile */}
       <aside className={`
         fixed inset-y-0 left-0 z-50 w-64 flex flex-col bg-white
@@ -121,32 +127,35 @@ export default function CustomerSidebar({ isOpen, onClose }) {
         ${isOpen ? "lg:w-64" : "lg:w-0"}
       `}>
         <div className="flex flex-col h-full w-64">
-​
+
           {/* Logo */}
           <div className="flex items-center gap-3 px-5 py-4 border-b border-gray-100">
             <img src={logo} alt="SI-BVET" className="h-9 w-auto object-contain flex-shrink-0" />
             <span className="font-bold text-[#233B6E] text-sm">SI-BVET</span>
           </div>
-​
+
           {/* Navigasi */}
           <nav className="flex-1 py-4 px-3 space-y-0.5 overflow-y-auto">
             {NAV_ITEMS.map((item) => item.children ? (
               <div key={item.label}>
                 <button type="button"
-                  onClick={() => setPengaduanExpanded((expanded) => !expanded)}
-                  aria-expanded={pengaduanExpanded}
-                  aria-controls="customer-complaint-submenu"
+                  onClick={() => setExpandedMenus((expanded) => ({
+                    ...expanded,
+                    [item.submenuId]: !expanded[item.submenuId],
+                  }))}
+                  aria-expanded={expandedMenus[item.submenuId]}
+                  aria-controls={`customer-${item.submenuId}-submenu`}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl
                     text-sm font-semibold transition-colors
-                    ${location.pathname.startsWith("/customer/pengaduan")
+                    ${location.pathname.startsWith(`/customer/${item.submenuId}`)
                       ? "bg-[#EEF0F8] text-[#233B6E]"
                       : "text-[#233B6E] hover:bg-[#EEF0F8]"}`}>
                   <span className="text-[#415F9D]">{item.icon}</span>
                   <span className="flex-1 text-left whitespace-nowrap">{item.label}</span>
                 </button>
-                <div id="customer-complaint-submenu"
+                <div id={`customer-${item.submenuId}-submenu`}
                   className={`ml-6 pl-3 border-l border-[#233B6E]/15 space-y-0.5
-                    ${pengaduanExpanded ? "" : "hidden"}`}>
+                    ${expandedMenus[item.submenuId] ? "" : "hidden"}`}>
                   {item.children.map((child) => (
                     <NavLink
                       key={child.to}
@@ -189,7 +198,7 @@ export default function CustomerSidebar({ isOpen, onClose }) {
               </NavLink>
             ))}
           </nav>
-​
+
           {/* Keluar */}
           <div className="px-3 py-4 border-t border-gray-100">
             <button
@@ -207,7 +216,7 @@ export default function CustomerSidebar({ isOpen, onClose }) {
               <span className="whitespace-nowrap">Keluar</span>
             </button>
           </div>
-​
+
         </div>
       </aside>
     </>

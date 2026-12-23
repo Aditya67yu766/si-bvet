@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   createBimtekMagangApplication,
   getBimtekMagangDurationEstimate,
@@ -43,7 +44,10 @@ function formatDate(value) {
     : "-";
 }
 
-export default function BimtekMagang() {
+export default function BimtekMagang({ view = "apply" }) {
+  const isHistory = view === "history";
+  const location = useLocation();
+  const navigate = useNavigate();
   const [applications, setApplications] = useState([]);
   const [form, setForm] = useState({
     request_type: "magang",
@@ -54,17 +58,15 @@ export default function BimtekMagang() {
   const [files, setFiles] = useState({});
   const [consultationProof, setConsultationProof] = useState(null);
   const [consulted, setConsulted] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(isHistory);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const [success, setSuccess] = useState(() => location.state?.successMessage ?? "");
   const [paymentFiles, setPaymentFiles] = useState({});
   const [paymentAction, setPaymentAction] = useState("");
   const [durationEstimate, setDurationEstimate] = useState(null);
   const [holidayDates, setHolidayDates] = useState([]);
   const [holidayCalendarError, setHolidayCalendarError] = useState("");
-  const historyRef = useRef(null);
-
   const estimateKey = `${form.start_date}|${form.end_date}`;
   const plannedEstimate = durationEstimate?.key === estimateKey ? durationEstimate : null;
   const plannedDuration = plannedEstimate?.duration_days ?? null;
@@ -86,6 +88,7 @@ export default function BimtekMagang() {
   };
 
   useEffect(() => {
+    if (!isHistory) return undefined;
     let active = true;
     getMyBimtekMagangApplications()
       .then(async (response) => {
@@ -100,9 +103,16 @@ export default function BimtekMagang() {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, []);
+  }, [isHistory]);
 
   useEffect(() => {
+    if (location.state?.successMessage) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location.state, location.pathname, navigate]);
+
+  useEffect(() => {
+    if (isHistory) return undefined;
     let active = true;
     getIndonesianPublicHolidays()
       .then(async (response) => {
@@ -115,10 +125,10 @@ export default function BimtekMagang() {
         if (active) setHolidayCalendarError(err.message ?? "Gagal memuat kalender hari libur.");
       });
     return () => { active = false; };
-  }, []);
+  }, [isHistory]);
 
   useEffect(() => {
-    if (form.request_type !== "magang" || !hasValidDateRange) return undefined;
+    if (isHistory || form.request_type !== "magang" || !hasValidDateRange) return undefined;
 
     let active = true;
     getBimtekMagangDurationEstimate(form.start_date, form.end_date)
@@ -142,7 +152,7 @@ export default function BimtekMagang() {
       });
 
     return () => { active = false; };
-  }, [form.request_type, form.start_date, form.end_date, hasValidDateRange, estimateKey]);
+  }, [isHistory, form.request_type, form.start_date, form.end_date, hasValidDateRange, estimateKey]);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -206,13 +216,14 @@ export default function BimtekMagang() {
       const response = await createBimtekMagangApplication(formData);
       const json = await response.json();
       if (!response.ok) throw new Error(json.error ?? "Gagal mengirim pengajuan.");
-      setSuccess("Permohonan berhasil diajukan. Status dan pembaruan permohonan dapat dilihat pada riwayat di bawah.");
       setForm({ request_type: "magang", topic: "", start_date: "", end_date: "" });
       setFiles({});
       setConsultationProof(null);
       event.target.reset();
-      await loadApplications();
-      historyRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      navigate("/customer/bimtek-magang/riwayat", {
+        replace: true,
+        state: { successMessage: "Permohonan magang berhasil terkirim. Pantau statusnya di riwayat pengajuan." },
+      });
     } catch (err) {
       setError(err.message ?? "Gagal mengirim pengajuan.");
     } finally {
@@ -268,6 +279,8 @@ export default function BimtekMagang() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
+      {!isHistory && (
+        <>
       <header className="rounded-2xl bg-[#233B6E] px-6 py-7 text-white shadow-sm sm:px-8">
         <p className="text-sm font-semibold uppercase tracking-wider text-[#F5C400]">
           Layanan SI-BVET Lampung
@@ -435,8 +448,22 @@ export default function BimtekMagang() {
           {submitting ? "Mengirim pengajuan..." : "Kirim Permohonan"}
         </button>
       </form>
+        </>
+      )}
 
-      <section ref={historyRef} className="scroll-mt-6 rounded-2xl border border-[#D3D6DB] bg-white p-5 shadow-sm sm:p-6">
+      {isHistory && (
+      <>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-[#233B6E]">Riwayat Pengajuan BIMTEK / Magang</h1>
+          <p className="mt-1 text-sm text-gray-500">Pantau status permohonan dan informasi pembayaran di sini.</p>
+        </div>
+        <Link to="/customer/bimtek-magang"
+          className="rounded-xl bg-[#233B6E] px-4 py-2.5 text-sm font-bold text-white transition hover:bg-[#1a2d56]">
+          Buat Pengajuan
+        </Link>
+      </header>
+      <section className="rounded-2xl border border-[#D3D6DB] bg-white p-5 shadow-sm sm:p-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-lg font-bold text-[#233B6E]">Riwayat Pengajuan Saya</h2>
@@ -444,6 +471,7 @@ export default function BimtekMagang() {
           </div>
         </div>
         <div className="mt-4">
+          <ActionAlert type="error" message={error} onClose={() => setError("")} />
           <ActionAlert type="success" message={success} onClose={() => setSuccess("")} />
         </div>
         {loading ? (
@@ -605,6 +633,8 @@ export default function BimtekMagang() {
           </div>
         )}
       </section>
+      </>
+      )}
     </div>
   );
 }

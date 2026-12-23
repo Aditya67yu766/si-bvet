@@ -135,7 +135,8 @@ export default function AppRoutes() {
         <Route path="katalog-pengujian/lab/:unit"  element={<KatalogPerLab />} />
         <Route path="keranjang"                    element={<Keranjang />} />
         <Route path="pengajuan-uji-sampel"         element={<PengajuanUjiSampel />} />
-        <Route path="bimtek-magang"                element={<CustomerBimtekMagang />} />
+        <Route path="bimtek-magang"                element={<CustomerBimtekMagang key="apply" />} />
+        <Route path="bimtek-magang/riwayat"        element={<CustomerBimtekMagang key="history" view="history" />} />
         <Route path="pengajuan-saya"               element={<PengajuanSaya />} />
         <Route path="pengajuan-saya/:id"           element={<DetailPengajuan />} />
         <Route path="penilaian/:id"                element={<PenilaianKepuasan />} />
