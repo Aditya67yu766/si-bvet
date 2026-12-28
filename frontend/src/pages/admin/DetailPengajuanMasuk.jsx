@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate, useLocation, useParams } from "react-router-dom";
 import { approveSubmission, rejectSubmission } from "../../services/adminServices";
 import { apiFetch } from "../../services/api";
+import SubmissionReviewConfirmModal from "../../components/admin/SubmissionReviewConfirmModal";
 
 const fmt = (iso) => {
   if (!iso) return "-";
@@ -117,6 +118,7 @@ export default function DetailPengajuanMasuk() {
   const [loading,    setLoading]    = useState(false);
   const [error,      setError]      = useState("");
   const [success,    setSuccess]    = useState("");
+  const [confirmAction, setConfirmAction] = useState(null);
 
   useEffect(() => {
     if (!id) return;
@@ -178,29 +180,63 @@ export default function DetailPengajuanMasuk() {
   const attRaw  = submission.attachment_doc;
   const attDocs = Array.isArray(attRaw) ? attRaw : (attRaw ? [attRaw] : []);
 
+  const readJsonResponse = async (res) => {
+    try {
+      const text = await res.text();
+      return text ? JSON.parse(text) : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const networkErrorMessage = (e, fallback) => {
+    if (e?.message === "Failed to fetch") {
+      return "Tidak dapat terhubung ke server. Periksa koneksi Anda lalu coba lagi.";
+    }
+    return e?.message || fallback;
+  };
+
+  const openConfirm = (action) => {
+    if (loading) return;
+    setError("");
+    setConfirmAction(action);
+  };
+
+  const closeConfirm = () => {
+    if (loading) return;
+    setConfirmAction(null);
+    setError("");
+  };
+
   const handleApprove = async () => {
-    if (!window.confirm("Verifikasi pengajuan ini? Status akan masuk ke Proses Pengujian.")) return;
+    if (loading) return;
     setLoading(true); setError(""); setSuccess("");
     try {
       const res  = await approveSubmission(id);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? json.message ?? "Gagal memverifikasi.");
-      setSuccess("Pengajuan berhasil diverifikasi. Dokumen dinyatakan lengkap dan siap diproses.");
+      const json = await readJsonResponse(res);
+      if (!res.ok) throw new Error(json.error ?? json.message ?? "Gagal memverifikasi pengajuan.");
+      setSuccess(json.message ?? "Pengajuan berhasil diverifikasi. Dokumen dinyatakan lengkap dan siap diproses.");
       setSubmission(p => ({ ...p, process_status: "processed" }));
-    } catch (e) { setError(e.message); }
+      setConfirmAction(null);
+    } catch (e) {
+      setError(networkErrorMessage(e, "Gagal memverifikasi pengajuan."));
+    }
     finally { setLoading(false); }
   };
 
   const handleReject = async () => {
-    if (!window.confirm("Tolak pengajuan ini? Tindakan ini tidak dapat dibatalkan.")) return;
+    if (loading) return;
     setLoading(true); setError(""); setSuccess("");
     try {
       const res  = await rejectSubmission(id);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? json.message ?? "Gagal menolak.");
-      setSuccess("Pengajuan berhasil ditolak.");
+      const json = await readJsonResponse(res);
+      if (!res.ok) throw new Error(json.error ?? json.message ?? "Gagal menolak pengajuan.");
+      setSuccess(json.message ?? "Pengajuan berhasil ditolak.");
       setSubmission(p => ({ ...p, process_status: "rejected" }));
-    } catch (e) { setError(e.message); }
+      setConfirmAction(null);
+    } catch (e) {
+      setError(networkErrorMessage(e, "Gagal menolak pengajuan."));
+    }
     finally { setLoading(false); }
   };
 
@@ -407,18 +443,31 @@ export default function DetailPengajuanMasuk() {
       </div>
 
       {isPending && (
-        <div className="flex gap-3">
-          <button onClick={handleApprove} disabled={loading}
-            className="flex-1 bg-[#233B6E] hover:bg-[#1a2d56] text-white font-bold
-              py-3 rounded-xl transition-all disabled:opacity-60
-              disabled:cursor-not-allowed text-sm">
-            {loading ? "Memproses..." : "✓ Verifikasi Pengajuan"}
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <button type="button" onClick={() => openConfirm("approve")} disabled={loading}
+            className="inline-flex flex-1 items-center justify-center gap-2 bg-[#233B6E] hover:bg-[#1a2d56]
+              text-white font-bold py-3 rounded-xl shadow-sm shadow-[#233B6E]/20 transition-all
+              hover:shadow-md focus-visible:outline-none focus-visible:ring-2
+              focus-visible:ring-[#233B6E]/40 focus-visible:ring-offset-2
+              disabled:opacity-60 disabled:cursor-not-allowed disabled:shadow-none text-sm">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+              strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4" aria-hidden="true">
+              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+              <polyline points="22 4 12 14.01 9 11.01" />
+            </svg>
+            Verifikasi Pengajuan
           </button>
-          <button onClick={handleReject} disabled={loading}
-            className="flex-1 bg-red-50 hover:bg-red-100 text-red-600 font-bold
-              py-3 rounded-xl border border-red-200 transition-all
-              disabled:opacity-60 disabled:cursor-not-allowed text-sm">
-            {loading ? "Memproses..." : "✗ Tolak Pengajuan"}
+          <button type="button" onClick={() => openConfirm("reject")} disabled={loading}
+            className="inline-flex flex-1 items-center justify-center gap-2 bg-red-50 hover:bg-red-100
+              text-red-600 font-bold py-3 rounded-xl border border-red-200 transition-all
+              focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/30
+              focus-visible:ring-offset-2 disabled:opacity-60 disabled:cursor-not-allowed text-sm">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+              strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <path d="m15 9-6 6M9 9l6 6" />
+            </svg>
+            Tolak Pengajuan
           </button>
         </div>
       )}
@@ -433,9 +482,19 @@ export default function DetailPengajuanMasuk() {
       {!isPending && status !== "rejected" && (
         <div className="bg-green-50 border border-green-200 rounded-xl px-4 py-3
           text-green-700 text-sm font-medium text-center">
-          Pengajuan ini sudah diverifikasi. Dokumen dinyatakan lengkap — proses pengujian dan unggah LHU dilakukan di menu <strong>Proses Pengujian</strong>.
+          Pengajuan ini sudah diverifikasi. Dokumen dinyatakan lengkap - proses pengujian dan unggah LHU dilakukan di menu <strong>Proses Pengujian</strong>.
         </div>
       )}
+
+      <SubmissionReviewConfirmModal
+        open={confirmAction !== null}
+        action={confirmAction}
+        submission={submission}
+        loading={loading}
+        error={error}
+        onClose={closeConfirm}
+        onConfirm={confirmAction === "reject" ? handleReject : handleApprove}
+      />
 
     </div>
   );

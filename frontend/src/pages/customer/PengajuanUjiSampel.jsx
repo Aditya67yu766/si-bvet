@@ -70,6 +70,20 @@ const EMPTY_STEP3 = {
   lhu_contact: "",
 };
 
+const DOCUMENT_EXTENSIONS = [".pdf", ".jpg", ".jpeg", ".png"];
+const MAX_DOCUMENT_SIZE = 5 * 1024 * 1024;
+
+const isAcceptedDocument = (file) =>
+  DOCUMENT_EXTENSIONS.some((extension) =>
+    file.name.toLowerCase().endsWith(extension),
+  );
+
+const formatDocumentSize = (bytes) => {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+};
+
 // Download a template whose test dropdown only contains the selected services.
 const TEMPLATE_DOWNLOAD_TIMEOUT_MS = 120_000;
 
@@ -808,6 +822,7 @@ export default function PengajuanUjiSampel() {
   const [submitting, setSubmitting] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [docFiles, setDocFiles] = useState([]);
+  const [docError, setDocError] = useState("");
   const [draftAttachmentNames, setDraftAttachmentNames] = useState([]);
   const [availableDraft, setAvailableDraft] = useState(null);
   const [draftLoading, setDraftLoading] = useState(true);
@@ -1238,6 +1253,33 @@ export default function PengajuanUjiSampel() {
       )}
     </div>
   );
+
+  const handleAddDocuments = (event) => {
+    const newFiles = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (newFiles.length === 0) return;
+
+    const accepted = [];
+    const rejected = [];
+    newFiles.forEach((file) => {
+      if (!isAcceptedDocument(file)) {
+        rejected.push(`${file.name} (format tidak didukung)`);
+      } else if (file.size > MAX_DOCUMENT_SIZE) {
+        rejected.push(`${file.name} (melebihi 5 MB)`);
+      } else {
+        accepted.push(file);
+      }
+    });
+
+    if (accepted.length > 0) {
+      setDocFiles((previous) => [...previous, ...accepted]);
+    }
+    setDocError(
+      rejected.length > 0
+        ? `File tidak dapat ditambahkan: ${rejected.join(", ")}. Gunakan format PDF, JPG, atau PNG maksimal 5 MB per file.`
+        : "",
+    );
+  };
 
   const validate = () => {
     if (step === 1) {
@@ -1927,59 +1969,145 @@ export default function PengajuanUjiSampel() {
                     <span className="text-gray-400 font-normal text-xs">(KTM/Surat Instansi/KTP)</span>
                   </>
                 }
-                hint="PDF/JPG/PNG, maks 5MB per file"
               >
-                <div className="space-y-2">
+                <div className="space-y-2.5">
+                  <div className="flex items-start gap-3 rounded-2xl border border-[#D8E2F3] bg-gradient-to-r from-[#F5F8FE] via-white to-[#F8FAFF] px-4 py-3">
+                    <span
+                      className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl
+                        bg-[#233B6E] text-white shadow-sm shadow-[#233B6E]/20"
+                      aria-hidden="true"
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="h-5 w-5"
+                      >
+                        <path d="M22 10 12 5 2 10l10 5 10-5Z" />
+                        <path d="M6 12v5c0 1.5 2.7 3 6 3s6-1.5 6-3v-5" />
+                        <path d="M22 10v6" />
+                      </svg>
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-bold text-[#233B6E]">
+                          Keterangan untuk Mahasiswa
+                        </p>
+                        <span
+                          className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5
+                            text-[10px] font-bold uppercase tracking-wide text-amber-700 ring-1 ring-amber-200"
+                        >
+                          Wajib
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs leading-relaxed text-gray-600">
+                        Mahasiswa wajib melampirkan{" "}
+                        <span className="font-semibold text-[#233B6E]">
+                          KTM (Kartu Tanda Mahasiswa)
+                        </span>{" "}
+                        sebagai dokumen pendukung pengajuan uji sampel.
+                      </p>
+                    </div>
+                  </div>
+
                   {draftFilesToReselect.length > 0 && (
                     <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                       Draft menyimpan nama file, bukan isi dokumen. Pilih ulang:{" "}
                       {draftFilesToReselect.join(", ")}
                     </p>
                   )}
+
                   <label
-                    className="flex items-center gap-2 border border-dashed border-gray-300
-                    rounded-xl px-4 py-3 cursor-pointer hover:border-[#233B6E] text-gray-400 text-sm transition"
+                    className="group flex cursor-pointer items-center gap-3 rounded-2xl border
+                      border-dashed border-gray-300 bg-white px-4 py-3.5 text-sm transition
+                      hover:border-[#233B6E]/60 hover:bg-[#F8FAFF]
+                      focus-within:border-[#233B6E] focus-within:ring-2 focus-within:ring-[#233B6E]/15"
                   >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      className="w-4 h-4 flex-shrink-0"
+                    <span
+                      className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl
+                        bg-[#EEF0F8] text-[#233B6E] transition group-hover:bg-[#E1E8F6]"
+                      aria-hidden="true"
                     >
-                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                      <polyline points="17 8 12 3 7 8" />
-                      <line x1="12" y1="3" x2="12" y2="15" />
-                    </svg>
-                    <span>
-                      {docFiles.length > 0
-                        ? `${docFiles.length} file dipilih — klik untuk tambah lagi`
-                        : "Pilih file dokumen pendukung..."}
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="h-4 w-4"
+                      >
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                        <polyline points="17 8 12 3 7 8" />
+                        <line x1="12" y1="3" x2="12" y2="15" />
+                      </svg>
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-semibold text-[#233B6E]">
+                        {docFiles.length > 0
+                          ? `${docFiles.length} file dipilih`
+                          : "Pilih file dokumen pendukung"}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-gray-400">
+                        {docFiles.length > 0
+                          ? "Klik untuk menambah dokumen lain"
+                          : "PDF, JPG, atau PNG — maks. 5 MB per file"}
+                      </span>
+                    </span>
+                    <span
+                      className="hidden flex-shrink-0 items-center rounded-lg border border-[#233B6E]/15
+                        bg-[#EEF0F8] px-2.5 py-1.5 text-xs font-bold text-[#233B6E] sm:inline-flex"
+                    >
+                      {docFiles.length > 0 ? "Tambah" : "Unggah"}
                     </span>
                     <input
                       type="file"
                       multiple
                       accept=".pdf,.jpg,.jpeg,.png"
                       className="hidden"
-                      onChange={(e) => {
-                        const newFiles = Array.from(e.target.files);
-                        if (newFiles.length === 0) return;
-                        setDocFiles((p) => [...p, ...newFiles]);
-                        e.target.value = "";
-                      }}
+                      onChange={handleAddDocuments}
                     />
                   </label>
+
+                  {docError && (
+                    <p
+                      role="alert"
+                      className="flex items-start gap-2 rounded-xl border border-red-200
+                        bg-red-50 px-3 py-2 text-xs leading-relaxed text-red-600"
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="mt-0.5 h-3.5 w-3.5 flex-shrink-0"
+                        aria-hidden="true"
+                      >
+                        <circle cx="12" cy="12" r="9" />
+                        <path d="M12 8v5M12 16h.01" />
+                      </svg>
+                      <span className="min-w-0 flex-1">{docError}</span>
+                    </p>
+                  )}
+
                   {docFiles.length > 0 && (
                     <div className="space-y-1.5">
                       {docFiles.map((f, idx) => (
                         <div
                           key={`${f.name}-${f.size}-${idx}`}
-                          className="flex items-center justify-between bg-[#F6F7FB]
-                          rounded-lg px-3 py-2 text-sm"
+                          className="flex items-center gap-2.5 rounded-xl border border-gray-100
+                            bg-[#F6F7FB] px-3 py-2.5 text-sm"
                         >
-                          <span className="text-[#233B6E] font-medium truncate flex items-center gap-2">
+                          <span
+                            className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg
+                              bg-white text-[#415F9D] ring-1 ring-gray-200"
+                            aria-hidden="true"
+                          >
                             <svg
                               viewBox="0 0 24 24"
                               fill="none"
@@ -1987,14 +2115,18 @@ export default function PengajuanUjiSampel() {
                               strokeWidth="1.8"
                               strokeLinecap="round"
                               strokeLinejoin="round"
-                              className="w-3.5 h-3.5 flex-shrink-0"
+                              className="h-4 w-4"
                             >
                               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
                               <polyline points="14 2 14 8 20 8" />
                             </svg>
-                            {f.name}
-                            <span className="text-gray-400 font-normal text-xs flex-shrink-0">
-                              ({(f.size / 1024).toFixed(0)} KB)
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-semibold text-[#233B6E]">
+                              {f.name}
+                            </span>
+                            <span className="text-xs text-gray-400">
+                              {formatDocumentSize(f.size)}
                             </span>
                           </span>
                           <button
@@ -2002,7 +2134,10 @@ export default function PengajuanUjiSampel() {
                             onClick={() =>
                               setDocFiles((p) => p.filter((_, i) => i !== idx))
                             }
-                            className="text-red-400 hover:text-red-600 ml-2 flex-shrink-0"
+                            aria-label={`Hapus ${f.name}`}
+                            className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg
+                              text-gray-400 transition hover:bg-red-50 hover:text-red-600
+                              focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/30"
                           >
                             <svg
                               viewBox="0 0 24 24"
@@ -2010,7 +2145,8 @@ export default function PengajuanUjiSampel() {
                               stroke="currentColor"
                               strokeWidth="2"
                               strokeLinecap="round"
-                              className="w-4 h-4"
+                              className="h-4 w-4"
+                              aria-hidden="true"
                             >
                               <path d="M18 6L6 18M6 6l12 12" />
                             </svg>
