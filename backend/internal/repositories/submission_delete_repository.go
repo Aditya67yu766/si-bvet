@@ -70,7 +70,11 @@ func deleteSubmissionWithAudit(
 			return billingErr
 		}
 		billingPaid := billingErr == nil && strings.EqualFold(strings.TrimSpace(billing.PaymentStatus), "paid")
-		if billingPaid {
+		// Pengajuan yang sudah selesai tetap dapat dibersihkan meskipun
+		// tagihannya lunas agar data lama tidak menumpuk. Jejak keuangan
+		// (status dan nominal tagihan) tetap dicatat pada audit log.
+		// Pengajuan lain dengan tagihan lunas tetap dilindungi.
+		if billingPaid && !isCompletedSubmissionStatus(submission.ProcessStatus) {
 			return ErrSubmissionHasPaidBilling
 		}
 
@@ -147,6 +151,15 @@ func deleteSubmissionWithAudit(
 		return nil, err
 	}
 	return fileLocations, nil
+}
+
+func isCompletedSubmissionStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "done", "completed", "selesai":
+		return true
+	default:
+		return false
+	}
 }
 
 func isVerifiedSubmissionStatus(status string) bool {

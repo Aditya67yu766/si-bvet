@@ -51,8 +51,8 @@ Tujuan: acuan sementara komunikasi frontend-backend.
 - `DELETE /api/admin/submissions/:id` hanya dapat dipakai oleh admin/superadmin yang login.
 - Request JSON wajib berisi `{"current_password":"<password akun yang login>","reason":"<alasan maksimal 500 karakter>"}`. Password diperiksa ulang terhadap akun aktif dan tidak disimpan di log.
 - Password yang salah mengembalikan `403 Forbidden` agar sesi tetap aktif dan UI dapat menampilkan pesan; sesi/akun admin yang sudah tidak valid mengembalikan `401 Unauthorized`.
-- Hanya pengajuan berstatus terverifikasi yang dapat dihapus. Status menunggu verifikasi, ditolak, dan status yang tidak dikenal ditolak oleh backend.
-- Penghapusan mencakup sampel, jenis uji, LHU, lampiran, dan tagihan yang belum lunas beserta berkas terkait. Jika status tagihan `paid`, backend menolak penghapusan dengan `409 Conflict` agar jejak finansial tetap ada.
+- Hanya pengajuan berstatus terverifikasi yang dapat dihapus. Status menunggu verifikasi dan status yang tidak dikenal ditolak oleh backend.
+- Penghapusan mencakup sampel, jenis uji, LHU, lampiran, dan tagihan beserta berkas terkait. Pengajuan berstatus selesai (`done`, `completed`, `selesai`) tetap dapat dihapus meskipun tagihannya `paid`; status dan nominal tagihan tetap dicatat pada audit log. Untuk status terverifikasi lain yang belum selesai, tagihan `paid` tetap ditolak dengan `409 Conflict` agar jejak finansial tidak hilang.
 - Penghapusan dan audit log (aktor, tiket, pelanggan, status, nominal tagihan, serta alasan) disimpan dalam satu transaksi. Hosting harus menggunakan HTTPS untuk melindungi password autentikasi ulang saat transit.
 - Jika penghapusan record berhasil tetapi sebagian berkas storage gagal dibersihkan, API mengembalikan sukses dengan peringatan agar administrator menindaklanjuti cleanup.
 

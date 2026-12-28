@@ -19,8 +19,19 @@ const ALL_STATUSES = Object.entries(VERIF_CONFIG).map(([value, cfg]) => ({
   value, label: cfg.label,
 }));
 
+const STATUS_DETAIL_CONFIG = {
+  approved:  { label: "Terverifikasi",    bg: "bg-green-100",  text: "text-green-700",  dot: "bg-green-500"  },
+  processed: { label: "Sedang Diproses",  bg: "bg-purple-100", text: "text-purple-700", dot: "bg-purple-500" },
+  diproses:  { label: "Sedang Diproses",  bg: "bg-purple-100", text: "text-purple-700", dot: "bg-purple-500" },
+  in_process: { label: "Sedang Diproses", bg: "bg-purple-100", text: "text-purple-700", dot: "bg-purple-500" },
+  done:      { label: "Selesai",          bg: "bg-emerald-100", text: "text-emerald-700", dot: "bg-emerald-500" },
+  completed: { label: "Selesai",          bg: "bg-emerald-100", text: "text-emerald-700", dot: "bg-emerald-500" },
+  selesai:   { label: "Selesai",          bg: "bg-emerald-100", text: "text-emerald-700", dot: "bg-emerald-500" },
+};
+
 function StatusPill({ status }) {
-  const cfg = VERIF_CONFIG[verifOf(status)] ?? {
+  const normalized = String(status ?? "").trim().toLowerCase();
+  const cfg = STATUS_DETAIL_CONFIG[normalized] ?? VERIF_CONFIG[verifOf(normalized)] ?? {
     label: status, bg: "bg-gray-100", text: "text-gray-600", dot: "bg-gray-400",
   };
   return (

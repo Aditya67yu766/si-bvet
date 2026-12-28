@@ -145,23 +145,73 @@ func TestDeleteVerifiedSubmissionWithAuditRejectsUnverifiedAndPaid(t *testing.T)
 		}
 	}
 
-	paid := createSubmissionDeleteRecord(t, testDB, customer.ID, "done", "")
-	if err := testDB.Create(&models.Billing{SubmissionID: paid.ID, PaymentStatus: "paid"}).Error; err != nil {
+	paidNonCompleted := createSubmissionDeleteRecord(t, testDB, customer.ID, "processed", "")
+	if err := testDB.Create(&models.Billing{SubmissionID: paidNonCompleted.ID, PaymentStatus: "paid"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	_, err := DeleteVerifiedSubmissionWithAudit(
-		paid.ID, admin.ID, admin.Role, "Test", "", "DELETE", "/api/admin/submissions/:id",
+		paidNonCompleted.ID, admin.ID, admin.Role, "Test", "", "DELETE", "/api/admin/submissions/:id",
 	)
 	if !errors.Is(err, ErrSubmissionHasPaidBilling) {
-		t.Fatalf("expected paid billing error, got %v", err)
+		t.Fatalf("expected paid billing error for non-completed submission, got %v", err)
 	}
 
 	var count int64
-	if err := testDB.Model(&models.Submission{}).Where("id = ?", paid.ID).Count(&count).Error; err != nil {
+	if err := testDB.Model(&models.Submission{}).Where("id = ?", paidNonCompleted.ID).Count(&count).Error; err != nil {
 		t.Fatal(err)
 	}
 	if count != 1 {
-		t.Fatal("paid submission was unexpectedly deleted")
+		t.Fatal("paid non-completed submission was unexpectedly deleted")
+	}
+}
+
+func TestDeleteVerifiedSubmissionWithAuditAllowsCompletedPaidSubmission(t *testing.T) {
+	testDB := setupSubmissionDeleteDB(t)
+	customer, admin := createSubmissionDeleteUsers(t, testDB)
+
+	for _, status := range []string{"done", "completed", "selesai"} {
+		submission := createSubmissionDeleteRecord(t, testDB, customer.ID, status, "")
+		submission.NoTicket = fmt.Sprintf("TCK-completed-%s", status)
+		if err := testDB.Model(&submission).Update("no_ticket", submission.NoTicket).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := testDB.Create(&models.Billing{
+			SubmissionID:  submission.ID,
+			PaymentStatus: "paid",
+			TotalAmount:   250000,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+
+		locations, err := DeleteVerifiedSubmissionWithAudit(
+			submission.ID, admin.ID, admin.Role, "Pembersihan data selesai", "127.0.0.1", "DELETE", "/api/admin/submissions/:id",
+		)
+		if err != nil {
+			t.Fatalf("delete completed paid submission with status %q: %v", status, err)
+		}
+		if len(locations) != 0 {
+			t.Fatalf("expected no file locations, got %v", locations)
+		}
+
+		var submissionCount, billingCount int64
+		if err := testDB.Model(&models.Submission{}).Where("id = ?", submission.ID).Count(&submissionCount).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := testDB.Model(&models.Billing{}).Where("submission_id = ?", submission.ID).Count(&billingCount).Error; err != nil {
+			t.Fatal(err)
+		}
+		if submissionCount != 0 || billingCount != 0 {
+			t.Fatalf("completed submission %q was not fully deleted (submission=%d, billing=%d)", status, submissionCount, billingCount)
+		}
+
+		var audit models.ActivityLog
+		if err := testDB.Where("activity LIKE ?", "%"+submission.NoTicket+"%").First(&audit).Error; err != nil {
+			t.Fatalf("read audit log for status %q: %v", status, err)
+		}
+		if !strings.Contains(audit.Activity, "status_tagihan=paid") ||
+			!strings.Contains(audit.Activity, "nominal_tagihan=250000.00") {
+			t.Errorf("audit log for completed paid submission does not record billing: %+v", audit)
+		}
 	}
 }
 

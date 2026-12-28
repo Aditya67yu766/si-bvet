@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { getAdminSubmissions, getSubmissionByID, uploadLHU, getLHU } from "../../services/adminServices";
 import { resolveFileUrl } from "../../utils/fileUrl";
 import LhuConfirmCard from "../../components/LhuConfirmCard";
+import VerifiedSubmissionDeleteAction from "../../components/admin/VerifiedSubmissionDeleteAction";
 
 const PER_PAGE = 10;
 
@@ -577,7 +578,7 @@ function DetailPengujian({ submission: initialSub, onBack, onUpdated }) {
   );
 }
 
-function RowLHU({ no, submission, onManage }) {
+function RowLHU({ no, submission, onManage, onDeleted }) {
   const [lhuStatus, setLhuStatus] = useState("loading");
 
   useEffect(() => {
@@ -635,13 +636,18 @@ function RowLHU({ no, submission, onManage }) {
         )}
       </td>
       <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
-        <button onClick={onManage}
-          className="inline-flex items-center gap-1.5 text-[#233B6E] text-xs font-semibold hover:underline whitespace-nowrap">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5">
-            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-          </svg>
-          Kelola
-        </button>
+        <div className="flex items-center gap-2">
+          <button onClick={onManage}
+            className="inline-flex items-center gap-1.5 text-[#233B6E] text-xs font-semibold hover:underline whitespace-nowrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+            </svg>
+            Kelola
+          </button>
+          {isDone && (
+            <VerifiedSubmissionDeleteAction submission={submission} onDeleted={onDeleted} />
+          )}
+        </div>
       </td>
     </tr>
   );
@@ -677,6 +683,11 @@ export default function LaporanHasilUji() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSubmissionDeleted = (id, message) => {
+    setSubmissions((current) => current.filter((item) => item.id !== id));
+    setFlashOk(message);
   };
 
   const filtered = useMemo(() => {
@@ -806,7 +817,7 @@ export default function LaporanHasilUji() {
                 </td></tr>
               ) : (
                 paginated.map((s, i) => (
-                  <RowLHU key={s.id} no={(page - 1) * PER_PAGE + i + 1} submission={s} onManage={() => setSelected(s)} />
+                  <RowLHU key={s.id} no={(page - 1) * PER_PAGE + i + 1} submission={s} onManage={() => setSelected(s)} onDeleted={handleSubmissionDeleted} />
                 ))
               )}
             </tbody>
