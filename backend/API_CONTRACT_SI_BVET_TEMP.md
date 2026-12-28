@@ -46,6 +46,12 @@ Tujuan: acuan sementara komunikasi frontend-backend.
 - `GET /api/customer/submissions/samples/template?test_service_ids=1,2` menghasilkan template berformat rapi dan membatasi dropdown `Jenis Uji` pada layanan pengujian yang dipilih customer. Dropdown tersedia pada template default maupun template lama yang diunggah admin.
 - Draft pengajuan sampel customer disimpan per akun melalui `GET /api/customer/submissions/draft`, `PUT /api/customer/submissions/draft` dengan JSON `{"payload":{...}}`, dan dihapus melalui `DELETE /api/customer/submissions/draft`. Draft otomatis dihapus setelah submission berhasil dibuat. Isi dokumen pendukung tidak disimpan; customer perlu memilih ulang file setelah melanjutkan draft.
 
+### Penolakan pengajuan sampel
+
+- `PATCH /api/admin/submissions/:id/reject` hanya dapat dipakai oleh admin/superadmin yang login untuk pengajuan berstatus `pending_verification`.
+- Request JSON wajib berisi `{"reason":"<alasan penolakan maksimal 500 karakter>"}`. Alasan disimpan pada field `rejection_reason` pengajuan, ditampilkan pada detail pengajuan pelanggan, dan disertakan pada notifikasi penolakan.
+- Alasan kosong atau melebihi 500 karakter ditolak dengan `400 Bad Request`; pengajuan yang tidak ditemukan mengembalikan `404 Not Found`; status yang tidak sesuai mengembalikan `409 Conflict`.
+
 ### Penghapusan pengajuan sampel terverifikasi
 
 - `DELETE /api/admin/submissions/:id` hanya dapat dipakai oleh admin/superadmin yang login.

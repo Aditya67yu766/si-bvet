@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -455,6 +456,7 @@ func buildCustomerSubmissionDetailResponse(submission models.Submission) dto.Sub
 		Notes:             submission.Notes,
 		SamplesCount:      submission.SamplesCount,
 		ProcessStatus:     submission.ProcessStatus,
+		RejectionReason:   submission.RejectionReason,
 		AttachmentDoc:     submission.AttachmentDoc,
 		CreatedAt:         submission.CreatedAt,
 		UpdatedAt:         submission.UpdatedAt,
@@ -541,17 +543,48 @@ func buildCustomerTestRequestResponse(testRequest models.TestRequest) dto.Submis
 func (h *SubmissionHandler) RejectSubmission(c *gin.Context) {
 	id, err := GetUintParam(c, "id")
 	if err != nil {
-		utils.ErrorResponse(c, http.StatusBadRequest, "invalid submission ID")
+		utils.ErrorResponse(c, http.StatusBadRequest, "ID pengajuan tidak valid.")
 		return
 	}
 
-	err = h.Service.Reject(id)
+	var req dto.RejectSubmissionRequest
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4*1024)
+	if err := c.ShouldBindJSON(&req); err != nil {
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			utils.ErrorResponse(c, http.StatusRequestEntityTooLarge, "Ukuran permintaan penolakan terlalu besar.")
+			return
+		}
+		utils.ErrorResponse(c, http.StatusBadRequest, "Alasan penolakan wajib diisi.")
+		return
+	}
+
+	reason := strings.TrimSpace(req.Reason)
+	if reason == "" {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Alasan penolakan wajib diisi.")
+		return
+	}
+	if utf8.RuneCountInString(reason) > 500 {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Alasan penolakan maksimal 500 karakter.")
+		return
+	}
+
+	err = h.Service.Reject(id, reason)
 	if err != nil {
-		utils.ErrorResponse(c, http.StatusInternalServerError, err.Error())
+		switch {
+		case strings.Contains(err.Error(), "not found"):
+			utils.ErrorResponse(c, http.StatusNotFound, "Pengajuan tidak ditemukan.")
+		case strings.Contains(err.Error(), "pending_verification"):
+			utils.ErrorResponse(c, http.StatusConflict, "Pengajuan hanya dapat ditolak saat berstatus menunggu verifikasi.")
+		case strings.Contains(err.Error(), "rejection reason"):
+			utils.ErrorResponse(c, http.StatusBadRequest, "Alasan penolakan wajib diisi dan maksimal 500 karakter.")
+		default:
+			utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal menolak pengajuan.")
+		}
 		return
 	}
 
-	utils.MessageResponse(c, http.StatusOK, "Submission rejected")
+	utils.MessageResponse(c, http.StatusOK, "Pengajuan sampel berhasil ditolak.")
 }
 
 func (h *SubmissionHandler) UpdateSubmission(c *gin.Context) {

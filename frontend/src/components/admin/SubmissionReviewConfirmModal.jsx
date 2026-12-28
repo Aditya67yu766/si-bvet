@@ -1,5 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+
+const MAX_REASON_LENGTH = 500;
 
 const ACTION_CONFIG = {
   approve: {
@@ -61,17 +63,26 @@ export default function SubmissionReviewConfirmModal({
   onConfirm,
 }) {
   const confirmRef = useRef(null);
+  const reasonRef = useRef(null);
+  const [reason, setReason] = useState("");
+  const [reasonError, setReasonError] = useState("");
 
   useEffect(() => {
     if (!open) return undefined;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const focusTimer = window.setTimeout(() => confirmRef.current?.focus(), 80);
+    const focusTimer = window.setTimeout(() => {
+      if (action === "reject") {
+        reasonRef.current?.focus();
+      } else {
+        confirmRef.current?.focus();
+      }
+    }, 80);
     return () => {
       document.body.style.overflow = previousOverflow;
       window.clearTimeout(focusTimer);
     };
-  }, [open]);
+  }, [open, action]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -90,6 +101,28 @@ export default function SubmissionReviewConfirmModal({
   const service = submission?.type_service || "-";
   const samplesCount = submission?.samples_count ?? 0;
   const points = isApprove ? APPROVE_POINTS : REJECT_POINTS;
+
+  const handleSubmit = (event) => {
+    event.preventDefault();
+    if (loading) return;
+    if (!isApprove) {
+      const trimmedReason = reason.trim();
+      if (!trimmedReason) {
+        setReasonError("Alasan penolakan wajib diisi.");
+        reasonRef.current?.focus();
+        return;
+      }
+      if (trimmedReason.length > MAX_REASON_LENGTH) {
+        setReasonError(`Alasan penolakan maksimal ${MAX_REASON_LENGTH} karakter.`);
+        reasonRef.current?.focus();
+        return;
+      }
+      setReasonError("");
+      onConfirm?.(trimmedReason);
+      return;
+    }
+    onConfirm?.();
+  };
 
   return createPortal(
     <div
@@ -154,13 +187,7 @@ export default function SubmissionReviewConfirmModal({
           </div>
         </div>
 
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!loading) onConfirm?.();
-          }}
-          className="space-y-4 px-6 py-5"
-        >
+        <form onSubmit={handleSubmit} className="space-y-4 px-6 py-5" noValidate>
           <div className="overflow-hidden rounded-xl border border-[#233B6E]/10 bg-[#F8F9FC]">
             <div className="grid grid-cols-1 gap-3 px-4 py-3.5 sm:grid-cols-3">
               <div className="min-w-0">
@@ -181,6 +208,65 @@ export default function SubmissionReviewConfirmModal({
               </div>
             </div>
           </div>
+
+          {!isApprove && (
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="rejection-reason" className="text-sm font-semibold text-[#233B6E]">
+                  Alasan Penolakan <span className="text-red-500" aria-hidden="true">*</span>
+                </label>
+                <span
+                  className={`text-[11px] font-medium tabular-nums ${
+                    reason.length >= MAX_REASON_LENGTH ? "text-red-500" : "text-gray-400"
+                  }`}
+                >
+                  {reason.length}/{MAX_REASON_LENGTH}
+                </span>
+              </div>
+              <textarea
+                ref={reasonRef}
+                id="rejection-reason"
+                name="reason"
+                rows={3}
+                maxLength={MAX_REASON_LENGTH}
+                value={reason}
+                disabled={loading}
+                onChange={(event) => {
+                  setReason(event.target.value);
+                  if (reasonError) setReasonError("");
+                }}
+                placeholder="Contoh: Dokumen pendukung belum lengkap atau data sampel tidak sesuai."
+                aria-required="true"
+                aria-invalid={reasonError ? "true" : undefined}
+                aria-describedby={reasonError ? "rejection-reason-error" : "rejection-reason-help"}
+                className={`mt-2 w-full resize-y rounded-xl border bg-white px-3.5 py-2.5 text-sm
+                  text-gray-800 placeholder:text-gray-400 shadow-sm transition-colors focus:outline-none
+                  focus:ring-2 disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-400 ${
+                    reasonError
+                      ? "border-red-300 focus:border-red-400 focus:ring-red-200"
+                      : "border-[#233B6E]/15 focus:border-[#415F9D] focus:ring-[#415F9D]/20"
+                  }`}
+              />
+              {reasonError ? (
+                <p
+                  id="rejection-reason-error"
+                  role="alert"
+                  className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-red-600"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                    strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M12 8v5M12 16h.01" />
+                  </svg>
+                  {reasonError}
+                </p>
+              ) : (
+                <p id="rejection-reason-help" className="mt-1.5 text-xs text-gray-500">
+                  Alasan akan ditampilkan kepada pelanggan pada detail pengajuan dan notifikasi.
+                </p>
+              )}
+            </div>
+          )}
 
           <div className={`rounded-xl border px-4 py-3.5 text-xs leading-relaxed ${cfg.infoClass}`}>
             <p className="text-sm font-semibold">{cfg.infoTitle}</p>

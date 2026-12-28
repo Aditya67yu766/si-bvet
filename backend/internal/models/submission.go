@@ -22,6 +22,7 @@ type Submission struct {
 	Notes             string     `json:"notes" gorm:"column:notes;type:text"`
 	SamplesCount      int        `json:"samples_count" gorm:"column:samples_count;not null"`
 	ProcessStatus     string     `json:"process_status" gorm:"column:process_status;type:varchar(100);not null;index:idx_submission_process_status"`
+	RejectionReason   string     `json:"rejection_reason" gorm:"column:rejection_reason;type:text"`
 	AttachmentDoc     string     `json:"attachment_doc" gorm:"column:attachment_doc;type:text"`
 
 	CreatedAt *time.Time `json:"created_at" gorm:"column:created_at;autoCreateTime"`

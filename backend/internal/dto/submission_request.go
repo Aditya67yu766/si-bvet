@@ -54,6 +54,10 @@ type SubmissionRequest struct {
 	Samples           []SampleInput `json:"samples"`
 }
 
+type RejectSubmissionRequest struct {
+	Reason string `json:"reason" binding:"required"`
+}
+
 type UpdateSubmissionRequest struct {
 	NoRegistration    string        `json:"no_registration,omitempty"`
 	NoEpi             string        `json:"no_epi,omitempty"`

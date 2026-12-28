@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"si-bvet/internal/dto"
 	"si-bvet/internal/models"
@@ -28,6 +29,7 @@ import (
 var exportTemplateBytes []byte
 
 const sampleSubmissionVerifiedNote = "Dokumen sudah lengkap, silakan kirim sampel untuk proses pengujian."
+const maxSubmissionRejectionReasonLength = 500
 
 type SubmissionServiceInterface interface {
 	Create(userID uint, req dto.SubmissionRequest) (models.Submission, error)
@@ -41,7 +43,7 @@ type SubmissionServiceInterface interface {
 	GetAll() ([]models.Submission, error)
 	GetAllPaginated(page int, perPage int) ([]models.Submission, int64, error)
 	Approve(id uint) error
-	Reject(id uint) error
+	Reject(id uint, reason string) error
 	Update(submissionID uint, userID uint, req dto.UpdateSubmissionRequest) error
 	GetTrackingTimeline(submissionID uint, userID uint) (dto.SubmissionTrackingTimelineResponse, error)
 	GetSampleTemplate() (*bytes.Buffer, error)
@@ -123,8 +125,8 @@ func (s *SubmissionService) Approve(id uint) error {
 	return ApproveSubmission(id)
 }
 
-func (s *SubmissionService) Reject(id uint) error {
-	return RejectSubmission(id)
+func (s *SubmissionService) Reject(id uint, reason string) error {
+	return RejectSubmission(id, reason)
 }
 
 func (s *SubmissionService) Update(submissionID uint, userID uint, req dto.UpdateSubmissionRequest) error {
@@ -1161,7 +1163,15 @@ func ApproveSubmission(id uint) error {
 	return err
 }
 
-func RejectSubmission(id uint) error {
+func RejectSubmission(id uint, reason string) error {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return errors.New("rejection reason is required")
+	}
+	if utf8.RuneCountInString(reason) > maxSubmissionRejectionReasonLength {
+		return errors.New("rejection reason must be 500 characters or less")
+	}
+
 	// Verify submission exists and is in correct status for rejection
 	submission, err := repositories.GetSubmissionByID(id)
 	if err != nil {
@@ -1175,11 +1185,13 @@ func RejectSubmission(id uint) error {
 		return errors.New("submission can only be rejected when status is pending_verification")
 	}
 
-	err = UpdateSubmissionStatusWithNotification(id, "rejected")
-	if err == nil {
-		LogSystemActivity(fmt.Sprintf("Submission ID %d ditolak oleh admin", id))
+	if err := repositories.UpdateSubmissionStatusWithRejectionReason(id, "rejected", reason); err != nil {
+		return err
 	}
-	return err
+
+	NotifySubmissionStatusChanged(id, "rejected")
+	LogSystemActivity(fmt.Sprintf("Submission ID %d ditolak oleh admin. Alasan: %s", id, reason))
+	return nil
 }
 
 func UpdateSubmissionStatusWithNotification(submissionID uint, status string) error {

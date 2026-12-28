@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"si-bvet/internal/dto"
@@ -101,6 +102,11 @@ type MockSubmissionService struct {
 	templateDropdownIDs     []uint
 	templateDropdownOptions dto.SampleTemplateDropdownOptions
 	applyDropdownCalled     bool
+
+	rejectCalled bool
+	rejectID     uint
+	rejectReason string
+	rejectErr    error
 }
 
 var _ services.SubmissionServiceInterface = (*MockSubmissionService)(nil)
@@ -213,8 +219,11 @@ func (m *MockSubmissionService) Approve(id uint) error {
 	return nil
 }
 
-func (m *MockSubmissionService) Reject(id uint) error {
-	return nil
+func (m *MockSubmissionService) Reject(id uint, reason string) error {
+	m.rejectCalled = true
+	m.rejectID = id
+	m.rejectReason = reason
+	return m.rejectErr
 }
 
 func (m *MockSubmissionService) Update(submissionID uint, userID uint, req dto.UpdateSubmissionRequest) error {
@@ -413,6 +422,70 @@ var _ = ginkgo.Describe("SubmissionHandler", func() {
 
 			gomega.Expect(recorder.Code).To(gomega.Equal(http.StatusOK))
 			gomega.Expect(mockService.deleteDraftUserID).To(gomega.Equal(uint(42)))
+		})
+	})
+
+	ginkgo.Describe("RejectSubmission", func() {
+		var (
+			router      *gin.Engine
+			mockService *MockSubmissionService
+			handler     *handlers.SubmissionHandler
+		)
+
+		ginkgo.BeforeEach(func() {
+			gin.SetMode(gin.TestMode)
+			router = gin.New()
+			mockService = &MockSubmissionService{}
+			handler = handlers.NewSubmissionHandler(mockService)
+			router.PATCH("/submissions/:id/reject", handler.RejectSubmission)
+		})
+
+		ginkgo.It("rejects a submission with a trimmed reason", func() {
+			request := httptest.NewRequest(
+				http.MethodPatch,
+				"/submissions/12/reject",
+				bytes.NewBufferString(`{"reason":"  Dokumen pendukung belum lengkap.  "}`),
+			)
+			request.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+
+			router.ServeHTTP(recorder, request)
+
+			gomega.Expect(recorder.Code).To(gomega.Equal(http.StatusOK))
+			gomega.Expect(mockService.rejectCalled).To(gomega.BeTrue())
+			gomega.Expect(mockService.rejectID).To(gomega.Equal(uint(12)))
+			gomega.Expect(mockService.rejectReason).To(gomega.Equal("Dokumen pendukung belum lengkap."))
+		})
+
+		ginkgo.It("rejects a request without a rejection reason", func() {
+			request := httptest.NewRequest(
+				http.MethodPatch,
+				"/submissions/12/reject",
+				bytes.NewBufferString(`{"reason":"   "}`),
+			)
+			request.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+
+			router.ServeHTTP(recorder, request)
+
+			gomega.Expect(recorder.Code).To(gomega.Equal(http.StatusBadRequest))
+			gomega.Expect(mockService.rejectCalled).To(gomega.BeFalse())
+		})
+
+		ginkgo.It("rejects a reason longer than 500 characters", func() {
+			longReason := strings.Repeat("a", 501)
+			request := httptest.NewRequest(
+				http.MethodPatch,
+				"/submissions/12/reject",
+				bytes.NewBufferString(`{"reason":"`+longReason+`"}`),
+			)
+			request.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+
+			router.ServeHTTP(recorder, request)
+
+			gomega.Expect(recorder.Code).To(gomega.Equal(http.StatusBadRequest))
+			gomega.Expect(mockService.rejectCalled).To(gomega.BeFalse())
 		})
 	})
 

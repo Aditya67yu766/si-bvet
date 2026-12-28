@@ -189,6 +189,16 @@ func UpdateSubmissionStatus(id uint, status string) error {
 		Update("process_status", status).Error
 }
 
+func UpdateSubmissionStatusWithRejectionReason(id uint, status, reason string) error {
+	return db.DB.
+		Model(&models.Submission{}).
+		Where("id = ?", id).
+		Updates(map[string]interface{}{
+			"process_status":   status,
+			"rejection_reason": reason,
+		}).Error
+}
+
 func GetSubmissionByID(id uint) (models.Submission, error) {
 	var submission models.Submission
 	err := db.DB.First(&submission, id).Error

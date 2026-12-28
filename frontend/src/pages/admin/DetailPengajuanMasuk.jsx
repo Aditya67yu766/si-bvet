@@ -224,15 +224,15 @@ export default function DetailPengajuanMasuk() {
     finally { setLoading(false); }
   };
 
-  const handleReject = async () => {
+  const handleReject = async (reason) => {
     if (loading) return;
     setLoading(true); setError(""); setSuccess("");
     try {
-      const res  = await rejectSubmission(id);
+      const res  = await rejectSubmission(id, { reason });
       const json = await readJsonResponse(res);
       if (!res.ok) throw new Error(json.error ?? json.message ?? "Gagal menolak pengajuan.");
       setSuccess(json.message ?? "Pengajuan berhasil ditolak.");
-      setSubmission(p => ({ ...p, process_status: "rejected" }));
+      setSubmission(p => ({ ...p, process_status: "rejected", rejection_reason: reason }));
       setConfirmAction(null);
     } catch (e) {
       setError(networkErrorMessage(e, "Gagal menolak pengajuan."));
@@ -473,9 +473,28 @@ export default function DetailPengajuanMasuk() {
       )}
 
       {status === "rejected" && (
-        <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3
-          text-red-600 text-sm font-medium text-center">
-          Pengajuan ini telah ditolak.
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-5 flex items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-100 text-red-600">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+              strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <path d="m15 9-6 6M9 9l6 6" />
+            </svg>
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-bold text-red-800">Pengajuan ini telah ditolak</p>
+            <p className="text-xs text-red-600 mt-0.5">
+              Pengajuan tidak dapat dikembalikan ke tahap verifikasi.
+            </p>
+            <div className="mt-3 rounded-xl border border-red-200/80 bg-white/70 px-4 py-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-red-500">
+                Alasan Penolakan
+              </p>
+              <p className="mt-1 whitespace-pre-wrap break-words text-sm font-medium text-red-700">
+                {submission.rejection_reason?.trim() || "Tidak ada keterangan penolakan."}
+              </p>
+            </div>
+          </div>
         </div>
       )}
 
@@ -487,6 +506,7 @@ export default function DetailPengajuanMasuk() {
       )}
 
       <SubmissionReviewConfirmModal
+        key={confirmAction ?? "closed"}
         open={confirmAction !== null}
         action={confirmAction}
         submission={submission}

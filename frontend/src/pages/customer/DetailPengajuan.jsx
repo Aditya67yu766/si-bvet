@@ -462,7 +462,31 @@ export default function DetailPengajuan() {
       )}
 
       {/* 4. Keterangan verifikasi */}
-      {status !== "rejected" && (
+      {status === "rejected" ? (
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-5 flex items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-100 text-red-600">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+              strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/>
+              <path d="m15 9-6 6M9 9l6 6"/>
+            </svg>
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-bold text-red-800">Pengajuan Anda telah ditolak</p>
+            <p className="text-xs text-red-600 mt-0.5">
+              Mohon maaf, pengajuan sampel Anda tidak dapat diproses. Silakan periksa alasan penolakan di bawah ini.
+            </p>
+            <div className="mt-3 rounded-xl border border-red-200/80 bg-white/70 px-4 py-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-red-500">
+                Alasan Penolakan
+              </p>
+              <p className="mt-1 whitespace-pre-wrap break-words text-sm font-medium text-red-700">
+                {sub?.rejection_reason?.trim() || "Tidak ada keterangan penolakan dari admin."}
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : (
         <div className="bg-blue-50 border border-blue-200 rounded-2xl p-5 flex items-start gap-3">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
             strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5">

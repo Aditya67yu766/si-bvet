@@ -56,8 +56,12 @@ export const sendBimtekMagangReplyLetter = (id, formData) =>
 export const approveSubmission = (id) =>
   apiFetch(`/admin/submissions/${id}/approve`, { method: "PATCH" });
 
-export const rejectSubmission = (id) =>
-  apiFetch(`/admin/submissions/${id}/reject`, { method: "PATCH" });
+export const rejectSubmission = (id, data) =>
+  apiFetch(`/admin/submissions/${id}/reject`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
 
 export const getSubmissionByID = (id) =>
   apiFetch(`/admin/submissions/${id}`);

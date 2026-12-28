@@ -190,16 +190,18 @@ var _ = ginkgo.Describe("Admin Action Flows", func() {
 			}
 			db.DB.Create(&submission)
 
-			err := services.RejectSubmission(submission.ID)
+			reason := "Dokumen pendukung belum lengkap."
+			err := services.RejectSubmission(submission.ID, reason)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 			var updated models.Submission
 			db.DB.First(&updated, submission.ID)
 			gomega.Expect(updated.ProcessStatus).To(gomega.Equal("rejected"))
+			gomega.Expect(updated.RejectionReason).To(gomega.Equal(reason))
 		})
 
 		ginkgo.It("should return error when submission not found", func() {
-			err := services.RejectSubmission(999999)
+			err := services.RejectSubmission(999999, "Dokumen tidak sesuai.")
 			gomega.Expect(err).To(gomega.HaveOccurred())
 			gomega.Expect(err.Error()).To(gomega.ContainSubstring("submission not found"))
 		})
@@ -221,9 +223,31 @@ var _ = ginkgo.Describe("Admin Action Flows", func() {
 			}
 			db.DB.Create(&submission)
 
-			err := services.RejectSubmission(submission.ID)
+			err := services.RejectSubmission(submission.ID, "Dokumen tidak sesuai.")
 			gomega.Expect(err).To(gomega.HaveOccurred())
 			gomega.Expect(err.Error()).To(gomega.ContainSubstring("can only be rejected when status is pending_verification"))
+		})
+
+		ginkgo.It("should return error when rejection reason is empty", func() {
+			user := models.User{
+				FullName:     "Test User",
+				Email:        "test@test.com",
+				PasswordHash: "hash",
+				Role:         "customer",
+				IsVerified:   true,
+			}
+			db.DB.Create(&user)
+
+			submission := models.Submission{
+				UserID:        user.ID,
+				ProcessStatus: "pending_verification",
+				TypeService:   "Test",
+			}
+			db.DB.Create(&submission)
+
+			err := services.RejectSubmission(submission.ID, "   ")
+			gomega.Expect(err).To(gomega.HaveOccurred())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("rejection reason is required"))
 		})
 
 		ginkgo.It("should return error when status is already rejected", func() {
@@ -243,7 +267,7 @@ var _ = ginkgo.Describe("Admin Action Flows", func() {
 			}
 			db.DB.Create(&submission)
 
-			err := services.RejectSubmission(submission.ID)
+			err := services.RejectSubmission(submission.ID, "Dokumen tidak sesuai.")
 			gomega.Expect(err).To(gomega.HaveOccurred())
 			gomega.Expect(err.Error()).To(gomega.ContainSubstring("can only be rejected when status is pending_verification"))
 		})
@@ -348,12 +372,14 @@ var _ = ginkgo.Describe("Admin Action Flows", func() {
 			db.DB.Create(&submission)
 
 			// Step 4: Admin rejects submission
-			err = services.RejectSubmission(submission.ID)
+			rejectReason := "Sampel tidak memenuhi syarat pengujian."
+			err = services.RejectSubmission(submission.ID, rejectReason)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 			var rejectedSubmission models.Submission
 			db.DB.First(&rejectedSubmission, submission.ID)
 			gomega.Expect(rejectedSubmission.ProcessStatus).To(gomega.Equal("rejected"))
+			gomega.Expect(rejectedSubmission.RejectionReason).To(gomega.Equal(rejectReason))
 		})
 	})
 })

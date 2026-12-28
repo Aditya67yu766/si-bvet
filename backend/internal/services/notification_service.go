@@ -48,6 +48,11 @@ func NotifySubmissionStatusChanged(submissionID uint, status string) {
 	if status == "processed" {
 		message += " " + sampleSubmissionVerifiedNote
 	}
+	if status == "rejected" {
+		if reason := strings.TrimSpace(submission.RejectionReason); reason != "" {
+			message += " Alasan penolakan: " + reason
+		}
+	}
 
 	if err := CreateInAppNotification(submission.UserID, title, message, "submission_status"); err != nil {
 		log.Printf("failed to create submission status notification (submission_id=%d): %v", submissionID, err)

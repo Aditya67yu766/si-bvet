@@ -21,6 +21,7 @@ type SubmissionCustomerDetailResponse struct {
 	Notes             string                             `json:"notes,omitempty"`
 	SamplesCount      int                                `json:"samples_count"`
 	ProcessStatus     string                             `json:"process_status"`
+	RejectionReason   string                             `json:"rejection_reason,omitempty"`
 	AttachmentDoc     string                             `json:"attachment_doc,omitempty"`
 	CreatedAt         *time.Time                         `json:"created_at,omitempty"`
 	UpdatedAt         *time.Time                         `json:"updated_at,omitempty"`
