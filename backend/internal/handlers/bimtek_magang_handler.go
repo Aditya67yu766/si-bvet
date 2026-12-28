@@ -4,10 +4,8 @@ import (
 	"errors"
 	"io"
 	"log"
-	"mime"
 	"mime/multipart"
 	"net/http"
-	"path"
 	"path/filepath"
 	"si-bvet/internal/repositories"
 	"si-bvet/internal/services"
@@ -22,7 +20,6 @@ import (
 )
 
 const maxBimtekMagangDocumentSize = 10 * 1024 * 1024
-const maxBimtekMagangPaymentProofSize = 5 * 1024 * 1024
 
 type BimtekMagangHandler struct {
 	fileStorage storage.DocumentStorage
@@ -155,6 +152,10 @@ func (h *BimtekMagangHandler) Create(c *gin.Context) {
 	utils.DataResponse(c, http.StatusCreated, "Pengajuan BIMTEK/Magang berhasil dikirim.", application)
 }
 
+func (h *BimtekMagangHandler) GetIndonesianPublicHolidays(c *gin.Context) {
+	utils.DataResponse(c, http.StatusOK, "Daftar libur nasional dan cuti bersama berhasil dimuat.", services.IndonesianPublicHolidayDates())
+}
+
 func (h *BimtekMagangHandler) EstimateDuration(c *gin.Context) {
 	startDate, err := parseOptionalApplicationDate(c.Query("start_date"))
 	if err != nil || startDate == nil {
@@ -181,15 +182,10 @@ func (h *BimtekMagangHandler) EstimateDuration(c *gin.Context) {
 		}
 		totalAmount = &amount
 	}
-
-	utils.DataResponse(c, http.StatusOK, "Estimasi hari kerja berhasil dihitung.", gin.H{
+	utils.DataResponse(c, http.StatusOK, "Estimasi hari kerja dan tarif berhasil dihitung.", gin.H{
 		"duration_days": durationDays,
 		"total_amount":  totalAmount,
 	})
-}
-
-func (h *BimtekMagangHandler) GetIndonesianPublicHolidays(c *gin.Context) {
-	utils.DataResponse(c, http.StatusOK, "Daftar libur nasional dan cuti bersama berhasil dimuat.", services.IndonesianPublicHolidayDates())
 }
 
 func (h *BimtekMagangHandler) requiredDocument(c *gin.Context, field string) (*multipart.FileHeader, error) {
@@ -229,168 +225,6 @@ func (h *BimtekMagangHandler) GetMyApplications(c *gin.Context) {
 		return
 	}
 	utils.DataResponse(c, http.StatusOK, "Daftar pengajuan berhasil dimuat.", applications)
-}
-
-func (h *BimtekMagangHandler) UploadPaymentProof(c *gin.Context) {
-	userID, err := GetUserID(c)
-	if err != nil {
-		RespondUserIDError(c, err)
-		return
-	}
-	id, err := parseBimtekMagangID(c)
-	if err != nil {
-		utils.ErrorResponse(c, http.StatusBadRequest, "ID pengajuan tidak valid.")
-		return
-	}
-
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBimtekMagangPaymentProofSize+1024*1024)
-	file, err := c.FormFile("proof")
-	if err != nil {
-		var maxBytesError *http.MaxBytesError
-		if errors.As(err, &maxBytesError) {
-			utils.ErrorResponse(c, http.StatusRequestEntityTooLarge, "Ukuran bukti pembayaran maksimal 5 MB.")
-		} else {
-			utils.ErrorResponse(c, http.StatusBadRequest, "Bukti pembayaran wajib diunggah.")
-		}
-		return
-	}
-	if err := validateBimtekMagangPaymentProof(file); err != nil {
-		utils.ErrorResponse(c, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := services.ValidateBimtekMagangPaymentUpload(id, userID); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			utils.ErrorResponse(c, http.StatusNotFound, "Pengajuan atau tagihan tidak ditemukan.")
-		} else if errors.Is(err, repositories.ErrBimtekMagangPaymentStateConflict) {
-			utils.ErrorResponse(c, http.StatusConflict, err.Error())
-		} else {
-			utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal memeriksa status tagihan.")
-		}
-		return
-	}
-
-	proofPath, err := h.fileStorage.SaveBimtekMagangPaymentProof(c.Request.Context(), file)
-	if err != nil {
-		utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal menyimpan bukti pembayaran.")
-		return
-	}
-	if err := services.UploadBimtekMagangPaymentProof(id, userID, proofPath); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			utils.ErrorResponse(c, http.StatusNotFound, "Pengajuan tidak ditemukan.")
-		} else if errors.Is(err, repositories.ErrBimtekMagangPaymentStateConflict) {
-			utils.ErrorResponse(c, http.StatusConflict, err.Error())
-		} else {
-			utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal menyimpan bukti pembayaran.")
-		}
-		return
-	}
-	utils.MessageResponse(c, http.StatusOK, "Bukti pembayaran berhasil diunggah dan menunggu verifikasi.")
-}
-
-func (h *BimtekMagangHandler) CreateBilling(c *gin.Context) {
-	id, err := parseBimtekMagangID(c)
-	if err != nil {
-		utils.ErrorResponse(c, http.StatusBadRequest, "ID pengajuan tidak valid.")
-		return
-	}
-	var request struct {
-		EBillingCode string `json:"ebilling_code" binding:"required"`
-	}
-	if err := c.ShouldBindJSON(&request); err != nil {
-		utils.ErrorResponse(c, http.StatusBadRequest, "Kode e-billing wajib diisi.")
-		return
-	}
-	if err := services.CreateBimtekMagangBilling(id, request.EBillingCode); err != nil {
-		switch {
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			utils.ErrorResponse(c, http.StatusNotFound, "Pengajuan tidak ditemukan.")
-		case errors.Is(err, repositories.ErrBimtekMagangPaymentStateConflict):
-			utils.ErrorResponse(c, http.StatusConflict, err.Error())
-		default:
-			utils.ErrorResponse(c, http.StatusBadRequest, err.Error())
-		}
-		return
-	}
-	utils.MessageResponse(c, http.StatusCreated, "Tagihan magang/penelitian berhasil dibuat.")
-}
-
-func (h *BimtekMagangHandler) VerifyPayment(c *gin.Context) {
-	id, err := parseBimtekMagangID(c)
-	if err != nil {
-		utils.ErrorResponse(c, http.StatusBadRequest, "ID pengajuan tidak valid.")
-		return
-	}
-	if err := services.VerifyBimtekMagangPayment(id); err != nil {
-		if errors.Is(err, repositories.ErrBimtekMagangPaymentStateConflict) {
-			utils.ErrorResponse(c, http.StatusConflict, err.Error())
-		} else {
-			utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal memverifikasi pembayaran.")
-		}
-		return
-	}
-	utils.MessageResponse(c, http.StatusOK, "Pembayaran terverifikasi. Surat balasan kini dapat dikirim.")
-}
-
-func (h *BimtekMagangHandler) RejectPayment(c *gin.Context) {
-	id, err := parseBimtekMagangID(c)
-	if err != nil {
-		utils.ErrorResponse(c, http.StatusBadRequest, "ID pengajuan tidak valid.")
-		return
-	}
-	var request struct {
-		Reason string `json:"reason"`
-	}
-	if err := c.ShouldBindJSON(&request); err != nil {
-		utils.ErrorResponse(c, http.StatusBadRequest, "Data penolakan pembayaran tidak valid.")
-		return
-	}
-	request.Reason = strings.TrimSpace(request.Reason)
-	if request.Reason == "" {
-		utils.ErrorResponse(c, http.StatusBadRequest, "Alasan penolakan pembayaran wajib diisi.")
-		return
-	}
-	if len(request.Reason) > 2000 {
-		utils.ErrorResponse(c, http.StatusBadRequest, "Alasan penolakan pembayaran maksimal 2.000 karakter.")
-		return
-	}
-	if err := services.RejectBimtekMagangPayment(id, request.Reason); err != nil {
-		if errors.Is(err, repositories.ErrBimtekMagangPaymentStateConflict) {
-			utils.ErrorResponse(c, http.StatusConflict, err.Error())
-		} else {
-			utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal menolak pembayaran.")
-		}
-		return
-	}
-	utils.MessageResponse(c, http.StatusOK, "Pembayaran ditolak. Pelanggan dapat mengunggah bukti baru.")
-}
-
-func (h *BimtekMagangHandler) GetPaymentProof(c *gin.Context) {
-	id, err := parseBimtekMagangID(c)
-	if err != nil {
-		utils.ErrorResponse(c, http.StatusBadRequest, "ID pengajuan tidak valid.")
-		return
-	}
-	proofPath, err := services.GetBimtekMagangPaymentProof(id)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			utils.ErrorResponse(c, http.StatusNotFound, "Bukti pembayaran belum tersedia.")
-		} else {
-			utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal memuat bukti pembayaran.")
-		}
-		return
-	}
-	content, err := h.fileStorage.ReadBimtekMagangPaymentProof(c.Request.Context(), proofPath)
-	if err != nil {
-		utils.ErrorResponse(c, http.StatusInternalServerError, "Gagal menyiapkan bukti pembayaran.")
-		return
-	}
-	contentType := mime.TypeByExtension(strings.ToLower(path.Ext(proofPath)))
-	if contentType != "application/pdf" && contentType != "image/jpeg" && contentType != "image/png" {
-		contentType = "application/octet-stream"
-	}
-	c.Header("X-Content-Type-Options", "nosniff")
-	c.Header("Content-Disposition", "inline")
-	c.Data(http.StatusOK, contentType, content)
 }
 
 func (h *BimtekMagangHandler) GetAllApplications(c *gin.Context) {
@@ -560,10 +394,6 @@ func (h *BimtekMagangHandler) Review(c *gin.Context) {
 		utils.ErrorResponse(c, http.StatusBadRequest, "Status verifikasi wajib dipilih.")
 		return
 	}
-	if *request.Verified {
-		utils.ErrorResponse(c, http.StatusBadRequest, services.ErrBimtekMagangReplyLetterRequired.Error())
-		return
-	}
 	request.Note = strings.TrimSpace(request.Note)
 	if len(request.Note) > 2000 {
 		utils.ErrorResponse(c, http.StatusBadRequest, "Catatan verifikasi maksimal 2.000 karakter.")
@@ -603,7 +433,7 @@ func (h *BimtekMagangHandler) VerifyWithReplyLetter(c *gin.Context) {
 		return
 	}
 	if application.RequestType == "magang" {
-		utils.ErrorResponse(c, http.StatusConflict, "Buat tagihan dan verifikasi pembayaran sebelum mengirim surat balasan.")
+		utils.ErrorResponse(c, http.StatusConflict, "Pengajuan magang/penelitian diverifikasi melalui verifikasi berkas tanpa surat balasan.")
 		return
 	}
 
@@ -746,38 +576,4 @@ func parseOptionalApplicationDate(value string) (*time.Time, error) {
 		return nil, err
 	}
 	return &date, nil
-}
-
-func parseBimtekMagangID(c *gin.Context) (uint, error) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	return uint(id), err
-}
-
-func validateBimtekMagangPaymentProof(file *multipart.FileHeader) error {
-	if file.Size == 0 || file.Size > maxBimtekMagangPaymentProofSize {
-		return errors.New("bukti pembayaran harus berukuran maksimal 5 MB.")
-	}
-	extension := strings.ToLower(filepath.Ext(file.Filename))
-	if extension != ".pdf" && extension != ".jpg" && extension != ".jpeg" && extension != ".png" {
-		return errors.New("format bukti pembayaran harus PDF, JPG, atau PNG.")
-	}
-
-	openedFile, err := file.Open()
-	if err != nil {
-		return errors.New("Gagal membaca bukti pembayaran.")
-	}
-	header := make([]byte, 512)
-	n, readErr := openedFile.Read(header)
-	closeErr := openedFile.Close()
-	if (readErr != nil && n == 0) || closeErr != nil {
-		return errors.New("Gagal membaca bukti pembayaran.")
-	}
-	contentType := http.DetectContentType(header[:n])
-	validType := extension == ".pdf" && strings.HasPrefix(contentType, "application/pdf") ||
-		(extension == ".jpg" || extension == ".jpeg") && strings.HasPrefix(contentType, "image/jpeg") ||
-		extension == ".png" && strings.HasPrefix(contentType, "image/png")
-	if !validType {
-		return errors.New("Isi file bukti pembayaran tidak cocok dengan format yang diizinkan.")
-	}
-	return nil
 }

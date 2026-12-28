@@ -3,7 +3,6 @@ package dto
 type SubmissionTrackingResponse struct {
 	SubmissionID  uint   `json:"submission_id"`
 	ProcessStatus string `json:"process_status"`
-	BillingStatus string `json:"billing_status,omitempty"`
 	LHUAvailable  bool   `json:"lhu_available"`
 	LastUpdated   string `json:"last_updated,omitempty"`
 }

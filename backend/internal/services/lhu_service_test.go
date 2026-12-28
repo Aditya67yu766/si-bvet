@@ -238,6 +238,34 @@ var _ = ginkgo.Describe("LHU Service", func() {
 			gomega.Expect(err).To(gomega.HaveOccurred())
 		})
 
+		ginkgo.It("should complete submission without creating LHU when number and file are empty", func() {
+			now := time.Now()
+
+			submission := &models.Submission{
+				UserID:        1,
+				NoTicket:      "TKT001",
+				TypeService:   "Blood Test",
+				PurposeOfTest: "Diagnosis",
+				SamplesCount:  1,
+				ProcessStatus: "processed",
+				CreatedAt:     &now,
+			}
+			err := db.DB.Create(submission).Error
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+			err = UploadLHU(submission.ID, "", "")
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+			var lhu models.LhuDocument
+			err = db.DB.First(&lhu, "submission_id = ?", submission.ID).Error
+			gomega.Expect(err).To(gomega.HaveOccurred())
+
+			var updated models.Submission
+			err = db.DB.First(&updated, submission.ID).Error
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(updated.ProcessStatus).To(gomega.Equal("done"))
+		})
+
 		ginkgo.It("should replace an existing LHU", func() {
 			now := time.Now()
 

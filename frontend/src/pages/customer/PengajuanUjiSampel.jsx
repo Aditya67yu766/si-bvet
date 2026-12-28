@@ -1733,7 +1733,7 @@ export default function PengajuanUjiSampel() {
             </div>
           </div>
           <p className="text-[11px] text-gray-400 mt-2 italic">
-            *Estimasi berdasarkan tarif layanan &amp; jumlah sampel. Total tagihan final ditetapkan admin.
+            *Estimasi berdasarkan tarif layanan &amp; jumlah sampel.
           </p>
         </div>
       </div>
@@ -1741,6 +1741,10 @@ export default function PengajuanUjiSampel() {
   })()}
 </section>
           </div>
+        </div>
+
+        <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+          <strong>Keterangan:</strong> Dokumen sudah lengkap, silakan kirim sampel untuk proses pengujian.
         </div>
 
         <div className="flex items-center justify-between">
@@ -1814,6 +1818,10 @@ export default function PengajuanUjiSampel() {
 
       <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5">
         <StepBar step={step} />
+      </div>
+
+      <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+        <strong>Keterangan:</strong> Dokumen sudah lengkap, silakan kirim sampel untuk proses pengujian.
       </div>
 
       <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
@@ -2585,7 +2593,7 @@ export default function PengajuanUjiSampel() {
                         </div>
                       </div>
                       <p className="text-[11px] text-gray-400 mt-2 italic">
-                        *Estimasi berdasarkan tarif layanan &amp; jumlah sampel. Total tagihan final ditetapkan admin.
+                        *Estimasi berdasarkan tarif layanan &amp; jumlah sampel.
                       </p>
                     </div>
                   </div>

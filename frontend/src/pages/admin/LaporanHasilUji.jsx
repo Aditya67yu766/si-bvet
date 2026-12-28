@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { getAdminSubmissions, getSubmissionByID, uploadLHU, getLHU } from "../../services/adminServices";
 import { resolveFileUrl } from "../../utils/fileUrl";
+import LhuConfirmCard from "../../components/LhuConfirmCard";
 
 const PER_PAGE = 10;
 
@@ -9,11 +10,9 @@ const STATUS_PROCESS = ["processed"];
 const STATUS_LHU_LIST = [...STATUS_PROCESS, ...STATUS_DONE];
 
 const STATUS_CONFIG = {
-  approved: { label: "Disetujui", order: 0 },
-  awaiting_payment: { label: "Pembayaran", order: 1 },
-  awaiting_verification: { label: "Verifikasi", order: 2 },
-  processed: { label: "Sedang Diproses", order: 3, bg: "bg-purple-100", text: "text-purple-700", dot: "bg-purple-500" },
-  done: { label: "Selesai", order: 4, bg: "bg-green-100", text: "text-green-700", dot: "bg-green-500" },
+  approved: { label: "Terverifikasi", order: 1 },
+  processed: { label: "Sedang Diproses", order: 2, bg: "bg-purple-100", text: "text-purple-700", dot: "bg-purple-500" },
+  done: { label: "Selesai", order: 3, bg: "bg-green-100", text: "text-green-700", dot: "bg-green-500" },
 };
 
 const fmtDate = (v) => {
@@ -108,9 +107,7 @@ const STEP_ICONS = [
 
 function StepBar({ status }) {
   const STEPS = [
-    { key: "approved", label: "Disetujui" },
-    { key: "awaiting_payment", label: "Pembayaran" },
-    { key: "awaiting_verification", label: "Verifikasi" },
+    { key: "approved", label: "Terverifikasi" },
     { key: "processed", label: "Pengujian" },
     { key: "done", label: "Selesai" },
   ];
@@ -306,79 +303,114 @@ function LhuUploadForm({ submission, existing, onSuccess }) {
   const [file, setFile] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const fileRef = useRef();
 
-  const handleSubmit = async (e) => {
+  const hasNo = Boolean(noLhu.trim());
+  const hasFile = Boolean(file);
+  const hasLhu = hasNo || hasFile;
+
+  const handleSubmit = (e) => {
     e.preventDefault();
     setError("");
-    if (!noLhu.trim()) return setError("Nomor LHU wajib diisi.");
-    if (!file) return setError("File LHU wajib diunggah.");
+    setConfirmOpen(true);
+  };
+
+  const handleConfirm = async () => {
+    if (loading) return;
     setLoading(true);
+    setError("");
     try {
       const fd = new FormData();
       fd.append("no_lhu", noLhu.trim());
-      fd.append("file", file);
+      if (file) fd.append("file", file);
       const res = await uploadLHU(submission.id, fd);
       const data = await safeJson(res);
-      if (!res.ok) throw new Error(data.error ?? "Gagal mengunggah LHU.");
-      onSuccess("LHU berhasil diunggah. Pengujian ditandai selesai.");
+      if (!res.ok) throw new Error(data.error ?? "Gagal memproses LHU.");
+      setConfirmOpen(false);
+      onSuccess(
+        hasLhu
+          ? "Data LHU berhasil disimpan. Pengujian ditandai selesai."
+          : "Pengujian berhasil diselesaikan tanpa LHU."
+      );
     } catch (err) {
-      setError(err.message ?? "Gagal mengunggah LHU.");
+      setConfirmOpen(false);
+      setError(err.message ?? "Gagal memproses LHU.");
     } finally {
       setLoading(false);
     }
   };
 
+  const submitLabel = !hasLhu
+    ? "Selesaikan Pengujian"
+    : existing
+      ? "Perbarui LHU & Selesaikan"
+      : "Unggah LHU & Selesaikan Pengujian";
+
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <Alert type="error" msg={error} onClose={() => setError("")} />
-      <div>
-        <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">
-          Nomor LHU <span className="text-red-400">*</span>
-        </label>
-        <input value={noLhu} onChange={(e) => setNoLhu(e.target.value)} placeholder="Cth: LHU-2026-001"
-          className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm text-gray-800 outline-none transition focus:ring-2 focus:ring-[#233B6E]/25 focus:border-[#233B6E]" />
-      </div>
-      <div>
-        <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">
-          File LHU (PDF) <span className="text-red-400">*</span>
-        </label>
-        <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden" onChange={(e) => setFile(e.target.files[0] ?? null)} />
-        <button type="button" onClick={() => fileRef.current.click()}
-          className={`w-full border-2 border-dashed rounded-xl px-4 py-6 transition-colors flex flex-col items-center gap-2 text-sm ${file ? "border-green-300 bg-green-50" : "border-gray-200 hover:border-[#233B6E] hover:bg-[#EEF0F8]"}`}>
-          {file ? (
-            <>
-              <svg viewBox="0 0 24 24" fill="none" stroke="#16a34a" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-6 h-6">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" />
-              </svg>
-              <span className="font-semibold text-green-700 text-center break-all">{file.name}</span>
-              <span className="text-xs text-green-500">klik untuk ganti</span>
-            </>
+    <>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Alert type="error" msg={error} onClose={() => setError("")} />
+        <div>
+          <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">
+            Nomor LHU <span className="text-gray-400 font-normal normal-case">(Opsional)</span>
+          </label>
+          <input value={noLhu} onChange={(e) => setNoLhu(e.target.value)} placeholder="Cth: LHU-2026-001"
+            className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm text-gray-800 outline-none transition focus:ring-2 focus:ring-[#233B6E]/25 focus:border-[#233B6E]" />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">
+            File LHU (PDF) <span className="text-gray-400 font-normal normal-case">(Opsional)</span>
+          </label>
+          <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden" onChange={(e) => setFile(e.target.files[0] ?? null)} />
+          <button type="button" onClick={() => fileRef.current.click()}
+            className={`w-full border-2 border-dashed rounded-xl px-4 py-6 transition-colors flex flex-col items-center gap-2 text-sm ${file ? "border-green-300 bg-green-50" : "border-gray-200 hover:border-[#233B6E] hover:bg-[#EEF0F8]"}`}>
+            {file ? (
+              <>
+                <svg viewBox="0 0 24 24" fill="none" stroke="#16a34a" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-6 h-6">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" />
+                </svg>
+                <span className="font-semibold text-green-700 text-center break-all">{file.name}</span>
+                <span className="text-xs text-green-500">klik untuk ganti</span>
+              </>
+            ) : (
+              <>
+                <svg viewBox="0 0 24 24" fill="none" stroke="#9CA3AF" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-6 h-6">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+                <span className="text-gray-500 font-medium">Klik untuk pilih file</span>
+                <span className="text-xs text-gray-400">PDF, JPG, PNG - Maks 10MB</span>
+              </>
+            )}
+          </button>
+        </div>
+        <p className="text-xs text-gray-400 leading-relaxed">
+          Kosongkan Nomor LHU dan File LHU untuk menyelesaikan pengujian tanpa dokumen LHU.
+        </p>
+        <button type="submit" disabled={loading}
+          className="w-full bg-[#233B6E] hover:bg-[#1a2d56] text-white font-bold text-sm py-2.5 rounded-xl transition-all disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2">
+          {loading ? (
+            <><Spinner sm />Memproses...</>
           ) : (
             <>
-              <svg viewBox="0 0 24 24" fill="none" stroke="#9CA3AF" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-6 h-6">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
               </svg>
-              <span className="text-gray-500 font-medium">Klik untuk pilih file</span>
-              <span className="text-xs text-gray-400">PDF, JPG, PNG - Maks 10MB</span>
+              {submitLabel}
             </>
           )}
         </button>
-      </div>
-      <button type="submit" disabled={loading}
-        className="w-full bg-[#233B6E] hover:bg-[#1a2d56] text-white font-bold text-sm py-2.5 rounded-xl transition-all disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2">
-        {loading ? (
-          <><Spinner sm />Mengunggah...</>
-        ) : (
-          <>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
-            </svg>
-            {existing ? "Perbarui LHU & Selesaikan" : "Unggah LHU & Selesaikan Pengujian"}
-          </>
-        )}
-      </button>
-    </form>
+      </form>
+      <LhuConfirmCard
+        open={confirmOpen}
+        existing={existing}
+        noLhu={noLhu}
+        file={file}
+        loading={loading}
+        onCancel={() => !loading && setConfirmOpen(false)}
+        onConfirm={handleConfirm}
+      />
+    </>
   );
 }
 
@@ -458,7 +490,7 @@ function DetailPengujian({ submission: initialSub, onBack, onUpdated }) {
             <div className="p-5 space-y-4">
               <div>
                 <p className="text-sm font-bold text-purple-800">Tahap: Sedang Diproses</p>
-                <p className="text-xs text-purple-600 mt-1">Unggah LHU untuk menyelesaikan pengujian. Mengunggah LHU otomatis menandai pengujian sebagai selesai.</p>
+                <p className="text-xs text-purple-600 mt-1">Unggah LHU bersifat opsional untuk menyelesaikan pengujian. Jika dikosongkan, pengujian tetap selesai tanpa dokumen LHU.</p>
               </div>
               <LhuUploadForm submission={sub} existing={null} onSuccess={handleSuccess} />
             </div>
@@ -480,10 +512,12 @@ function DetailPengujian({ submission: initialSub, onBack, onUpdated }) {
                 <div className="flex-1 min-w-0">
                   {loadLhu ? (
                     <div className="flex items-center gap-2 text-gray-400 text-xs"><Spinner sm />Memuat LHU...</div>
-                  ) : lhu ? (
+                  ) : lhu && (lhu.no_lhu || lhu.file_path) ? (
                     <div className="bg-green-50 border border-green-200 rounded-xl px-4 py-3 flex items-start gap-2">
                       <div className="flex-1 min-w-0">
-                        <p className="text-xs text-green-700 font-semibold break-all min-w-0">No. LHU: {lhu.no_lhu ?? "-"}</p>
+                        <p className="text-xs text-green-700 font-semibold break-all min-w-0">
+                          {lhu.no_lhu ? `No. LHU: ${lhu.no_lhu}` : "Dokumen LHU tersedia"}
+                        </p>
                         {lhu.file_path && (
                           <a href={resolveFileUrl(lhu.file_path)} target="_blank" rel="noopener noreferrer"
                             className="text-xs text-green-600 hover:underline mt-0.5 inline-flex items-center gap-1">
@@ -500,7 +534,7 @@ function DetailPengujian({ submission: initialSub, onBack, onUpdated }) {
                       </span>
                     </div>
                   ) : (
-                    <p className="text-xs text-gray-400 italic">Belum ada dokumen LHU.</p>
+                    <p className="text-xs text-gray-500 italic">Pengujian selesai tanpa dokumen LHU.</p>
                   )}
                 </div>
 
@@ -509,7 +543,7 @@ function DetailPengujian({ submission: initialSub, onBack, onUpdated }) {
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5">
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
                   </svg>
-                  {lhu ? (showReupload ? "Batal perbarui" : "Perbarui LHU") : (showReupload ? "Batal unggah" : "Unggah LHU")}
+                  {lhu && (lhu.no_lhu || lhu.file_path) ? (showReupload ? "Batal perbarui" : "Perbarui LHU") : (showReupload ? "Batal unggah" : "Unggah LHU")}
                 </button>
               </div>
 
@@ -553,7 +587,7 @@ function RowLHU({ no, submission, onManage }) {
         if (res.ok) {
           const data = await safeJson(res);
           const lhu = data.lhu ?? data.data ?? data;
-          setLhuStatus(lhu?.file_path ? "ada" : "belum");
+          setLhuStatus(lhu && (lhu.file_path || lhu.no_lhu) ? "ada" : "belum");
         } else {
           setLhuStatus("belum");
         }
@@ -562,6 +596,8 @@ function RowLHU({ no, submission, onManage }) {
       }
     })();
   }, [submission.id]);
+
+  const isDone = STATUS_DONE.includes((submission.process_status ?? "").toLowerCase());
 
   return (
     <tr className="hover:bg-gray-50 transition-colors cursor-pointer" onClick={onManage}>
@@ -585,6 +621,11 @@ function RowLHU({ no, submission, onManage }) {
           <span className="inline-flex items-center gap-1.5 text-[11px] font-bold bg-green-100 text-green-700 px-2.5 py-1 rounded-full whitespace-nowrap">
             <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
             Tersedia
+          </span>
+        ) : isDone ? (
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold bg-gray-100 text-gray-600 px-2.5 py-1 rounded-full whitespace-nowrap">
+            <span className="w-1.5 h-1.5 rounded-full bg-gray-400" />
+            Tanpa LHU
           </span>
         ) : (
           <span className="inline-flex items-center gap-1.5 text-[11px] font-bold bg-yellow-100 text-yellow-700 px-2.5 py-1 rounded-full whitespace-nowrap">

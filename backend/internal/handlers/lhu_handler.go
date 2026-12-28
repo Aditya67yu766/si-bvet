@@ -1,12 +1,14 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"si-bvet/internal/models"
 	"si-bvet/internal/services"
 	"si-bvet/internal/storage"
 	"si-bvet/internal/utils"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -67,28 +69,51 @@ func (h *LHUHandler) UploadLHU(c *gin.Context) {
 		return
 	}
 
-	noLHU := c.PostForm("no_lhu")
+	noLHU := strings.TrimSpace(c.PostForm("no_lhu"))
 
-	file, err := c.FormFile("file")
-	if err != nil {
+	filePath := ""
+	file, fileErr := c.FormFile("file")
+	if fileErr == nil {
+		filePath, err = h.fileStorage.SaveLHUFile(c.Request.Context(), file)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"error": "failed to save file",
+			})
+			return
+		}
+	} else if !errors.Is(fileErr, http.ErrMissingFile) {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error": "file LHU is required",
 		})
 		return
 	}
 
-	filePath, err := h.fileStorage.SaveLHUFile(c.Request.Context(), file)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "failed to save file",
-		})
-		return
+	// Nomor LHU dan file LHU bersifat opsional. Jika hanya nomor LHU yang
+	// diisi, pertahankan file LHU yang sudah ada (jika sebelumnya ada).
+	if file == nil && noLHU != "" {
+		if existing, getErr := h.Service.GetLHU(uint(idUint)); getErr == nil {
+			filePath = existing.FilePath
+		}
 	}
 
 	err = h.Service.UploadLHU(uint(idUint), noLHU, filePath)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error": err.Error(),
+		})
+		return
+	}
+
+	if file == nil && noLHU == "" {
+		c.JSON(http.StatusOK, gin.H{
+			"message": "Pengujian berhasil diselesaikan tanpa LHU",
+		})
+		return
+	}
+
+	if file == nil {
+		c.JSON(http.StatusOK, gin.H{
+			"message": "LHU number saved successfully",
 		})
 		return
 	}
@@ -158,16 +183,16 @@ func (h *LHUHandler) DownloadLHU(c *gin.Context) {
 	}
 
 	resolvedLocation, err := ResolveDocumentLocation(c.Request.Context(), h.fileStorage, lhu.FilePath)
-    if err != nil {
-        utils.ErrorResponse(c, http.StatusInternalServerError, "failed to resolve document location")
-        return
-    }
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusInternalServerError, "failed to resolve document location")
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
-        "message": "LHU URL resolved successfully",
-        "data": gin.H{
-            "lhu_id":       lhu.ID,
-            "download_url": resolvedLocation,
-        },
+		"message": "LHU URL resolved successfully",
+		"data": gin.H{
+			"lhu_id":       lhu.ID,
+			"download_url": resolvedLocation,
+		},
 	})
 }

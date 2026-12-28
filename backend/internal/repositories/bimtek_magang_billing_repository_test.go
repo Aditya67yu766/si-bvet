@@ -14,9 +14,9 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestBimtekMagangBillingLifecycle(t *testing.T) {
+func TestReviewBimtekMagangApplicationAcceptsLegacyPendingStatus(t *testing.T) {
 	previousDB := db.DB
-	testDB, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "bimtek-magang-payment.db")), &gorm.Config{})
+	testDB, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "bimtek-magang-review.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,12 +29,12 @@ func TestBimtekMagangBillingLifecycle(t *testing.T) {
 		}
 	})
 
-	if err := testDB.AutoMigrate(&models.User{}, &models.BimtekMagangApplication{}, &models.BimtekMagangBilling{}); err != nil {
+	if err := testDB.AutoMigrate(&models.User{}, &models.BimtekMagangApplication{}); err != nil {
 		t.Fatal(err)
 	}
 	user := models.User{
 		FullName:     "Customer Test",
-		Email:        "customer@example.test",
+		Email:        "customer-review@example.test",
 		Phone:        "0800000000",
 		PasswordHash: "test",
 		Role:         "customer",
@@ -45,79 +45,25 @@ func TestBimtekMagangBillingLifecycle(t *testing.T) {
 	application := models.BimtekMagangApplication{
 		UserID:      user.ID,
 		RequestType: "magang",
-		Topic:       "Pengujian alur pembayaran",
-		Status:      "Menunggu Verifikasi",
+		Topic:       "Pengajuan lama",
+		Status:      "Menunggu Pembayaran",
 	}
 	if err := testDB.Create(&application).Error; err != nil {
 		t.Fatal(err)
 	}
 
-	billing := models.BimtekMagangBilling{
-		ApplicationID: application.ID,
-		EBillingCode:  "EB-TEST-001",
-		DurationDays:  8,
-		TotalAmount:   300000,
-		PaymentStatus: "unpaid",
-		IssuedAt:      time.Now(),
+	const note = "Berkas lengkap dan memenuhi persyaratan."
+	if err := ReviewBimtekMagangApplication(application.ID, true, note, time.Now()); err != nil {
+		t.Fatalf("review legacy pending application: %v", err)
 	}
-	if err := CreateBimtekMagangBilling(&billing); err != nil {
+	if err := testDB.First(&application, application.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := UploadBimtekMagangPaymentProof(application.ID, user.ID, "billing-proofs/proof.png"); err != nil {
-		t.Fatal(err)
+	if application.Status != "Berkas Terverifikasi" {
+		t.Fatalf("expected verified status, got %q", application.Status)
 	}
-	if err := RejectBimtekMagangPayment(application.ID, "Nominal transfer tidak sesuai dengan tagihan"); err != nil {
-		t.Fatal(err)
-	}
-
-	var rejectedBilling models.BimtekMagangBilling
-	if err := testDB.Where("application_id = ?", application.ID).First(&rejectedBilling).Error; err != nil {
-		t.Fatal(err)
-	}
-	if rejectedBilling.PaymentStatus != "rejected" {
-		t.Fatalf("expected rejected status, got %q", rejectedBilling.PaymentStatus)
-	}
-	if rejectedBilling.RejectionReason != "Nominal transfer tidak sesuai dengan tagihan" {
-		t.Fatalf("expected rejection reason to be saved, got %q", rejectedBilling.RejectionReason)
-	}
-
-	if err := UploadBimtekMagangPaymentProof(application.ID, user.ID, "billing-proofs/proof-2.png"); err != nil {
-		t.Fatal(err)
-	}
-	var resubmittedBilling models.BimtekMagangBilling
-	if err := testDB.Where("application_id = ?", application.ID).First(&resubmittedBilling).Error; err != nil {
-		t.Fatal(err)
-	}
-	if resubmittedBilling.PaymentStatus != "awaiting_verification" {
-		t.Fatalf("expected awaiting_verification status after re-upload, got %q", resubmittedBilling.PaymentStatus)
-	}
-	if resubmittedBilling.RejectionReason != "" {
-		t.Fatalf("expected rejection reason to be cleared after re-upload, got %q", resubmittedBilling.RejectionReason)
-	}
-
-	if err := VerifyBimtekMagangPayment(application.ID, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-
-	var savedBilling models.BimtekMagangBilling
-	if err := testDB.Where("application_id = ?", application.ID).First(&savedBilling).Error; err != nil {
-		t.Fatal(err)
-	}
-	if savedBilling.EBillingCode != billing.EBillingCode {
-		t.Fatalf("expected e-billing code %q, got %q", billing.EBillingCode, savedBilling.EBillingCode)
-	}
-	if savedBilling.PaymentStatus != "paid" {
-		t.Fatalf("expected paid status, got %q", savedBilling.PaymentStatus)
-	}
-	var savedApplication models.BimtekMagangApplication
-	if err := testDB.First(&savedApplication, application.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if savedApplication.Status != "Berkas Terverifikasi" {
-		t.Fatalf("expected verified application status, got %q", savedApplication.Status)
-	}
-	if err := DeleteBimtekMagangApplication(application.ID); !errors.Is(err, ErrBimtekMagangApplicationHasBilling) {
-		t.Fatalf("expected billed application deletion to be blocked, got %v", err)
+	if application.ReviewNote != note {
+		t.Fatalf("expected review note %q, got %q", note, application.ReviewNote)
 	}
 }
 

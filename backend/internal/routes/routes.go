@@ -19,7 +19,6 @@ type Dependencies struct {
 	UserHandler         *handlers.UserHandler
 	LHUHandler          *handlers.LHUHandler
 	TestServiceHandler  *handlers.TestServiceHandler
-	BillingHandler      *handlers.BillingHandler
 	ActivityLogHandler  *handlers.ActivityLogHandler
 	BimtekMagangHandler *handlers.BimtekMagangHandler
 }
@@ -41,7 +40,6 @@ func RegisterRoutes(r *gin.Engine, deps Dependencies) {
 	userHandler := mustDependency("user handler", deps.UserHandler)
 	lhuHandler := mustDependency("lhu handler", deps.LHUHandler)
 	testServiceHandler := mustDependency("test service handler", deps.TestServiceHandler)
-	billingHandler := mustDependency("billing handler", deps.BillingHandler)
 	activityLogHandler := mustDependency("activity log handler", deps.ActivityLogHandler)
 	bimtekMagangHandler := mustDependency("bimtek/magang handler", deps.BimtekMagangHandler)
 
@@ -99,8 +97,6 @@ func RegisterRoutes(r *gin.Engine, deps Dependencies) {
 				superAdminGroup.POST("/test-services/import", testServiceHandler.ImportTestServicesExcel)
 
 				superAdminGroup.POST("/submissions/samples/template", submissionHandler.UploadSampleTemplate)
-				superAdminGroup.GET("/submissions/paid", submissionHandler.GetPaidSubmissions)
-				superAdminGroup.DELETE("/submissions/:id/paid", submissionHandler.DeletePaidSubmission)
 
 				superAdminGroup.GET("/activity-logs", activityLogHandler.GetActivityLogs)
 			}
@@ -126,22 +122,12 @@ func RegisterRoutes(r *gin.Engine, deps Dependencies) {
 				adminGroup.PATCH("/test-services/:id", testServiceHandler.UpdateTestService)
 				adminGroup.DELETE("/test-services/:id", testServiceHandler.DeleteTestService)
 
-				adminGroup.POST("/billings/:submission_id", billingHandler.CreateBilling)
-				adminGroup.GET("/billings/:submission_id", billingHandler.GetBillingBySubmissionID)
-				adminGroup.PATCH("/billings/:submission_id", billingHandler.UpdateBilling)
-				adminGroup.PATCH("/billings/:submission_id/verify", billingHandler.VerifyPayment)
-				adminGroup.PATCH("/billings/:submission_id/reject", billingHandler.RejectPayment)
-
 				adminGroup.GET("/submissions/:id/lhu", lhuHandler.GetLHU)
 				adminGroup.POST("/submissions/:id/lhu", lhuHandler.UploadLHU)
 				adminGroup.GET("/bimtek-magang", bimtekMagangHandler.GetAllApplications)
 				adminGroup.GET("/bimtek-magang/:id/documents/:document", bimtekMagangHandler.GetDocument)
 				adminGroup.PATCH("/bimtek-magang/:id/review", bimtekMagangHandler.Review)
 				adminGroup.POST("/bimtek-magang/:id/verify-with-reply-letter", bimtekMagangHandler.VerifyWithReplyLetter)
-				adminGroup.POST("/bimtek-magang/:id/billing", bimtekMagangHandler.CreateBilling)
-				adminGroup.GET("/bimtek-magang/:id/payment-proof", bimtekMagangHandler.GetPaymentProof)
-				adminGroup.PATCH("/bimtek-magang/:id/payment/verify", bimtekMagangHandler.VerifyPayment)
-				adminGroup.PATCH("/bimtek-magang/:id/payment/reject", bimtekMagangHandler.RejectPayment)
 				adminGroup.DELETE("/bimtek-magang/:id", bimtekMagangHandler.DeleteApplication)
 				adminGroup.POST("/bimtek-magang/:id/reply-letter", bimtekMagangHandler.SendReplyLetter)
 
@@ -176,7 +162,6 @@ func RegisterRoutes(r *gin.Engine, deps Dependencies) {
 				customerGroup.GET("/bimtek-magang/my", bimtekMagangHandler.GetMyApplications)
 				customerGroup.GET("/bimtek-magang/holidays", bimtekMagangHandler.GetIndonesianPublicHolidays)
 				customerGroup.GET("/bimtek-magang/working-days", bimtekMagangHandler.EstimateDuration)
-				customerGroup.POST("/bimtek-magang/:id/payment-proof", bimtekMagangHandler.UploadPaymentProof)
 				customerGroup.GET("/bimtek-magang/:id/reply-letter", bimtekMagangHandler.GetMyReplyLetter)
 				customerGroup.GET("/submissions/samples/template", submissionHandler.DownloadSampleTemplate)
 				customerGroup.POST("/submissions/samples/template", submissionHandler.DownloadSampleTemplateWithDropdownOptions)
@@ -188,9 +173,6 @@ func RegisterRoutes(r *gin.Engine, deps Dependencies) {
 
 				customerGroup.GET("/test-services", testServiceHandler.GetAllTestServices)
 				customerGroup.GET("/test-services/:id", testServiceHandler.GetTestServiceByID)
-
-				customerGroup.GET("/billings/:submission_id", billingHandler.GetBillingBySubmissionID)
-				customerGroup.POST("/billings/:submission_id/proof", billingHandler.UploadBillingProof)
 
 				customerGroup.GET("/submissions/:id/lhu", lhuHandler.GetLHU)
 				customerGroup.GET("/submissions/:id/lhu/download", lhuHandler.DownloadLHU)

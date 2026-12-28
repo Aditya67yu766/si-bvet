@@ -27,6 +27,8 @@ import (
 //go:embed PR187101262276.xlsx
 var exportTemplateBytes []byte
 
+const sampleSubmissionVerifiedNote = "Dokumen sudah lengkap, silakan kirim sampel untuk proses pengujian."
+
 type SubmissionServiceInterface interface {
 	Create(userID uint, req dto.SubmissionRequest) (models.Submission, error)
 	GetSubmissionsByUser(userID uint) ([]models.Submission, error)
@@ -1152,9 +1154,9 @@ func ApproveSubmission(id uint) error {
 		return errors.New("submission can only be approved when status is pending_verification")
 	}
 
-	err = UpdateSubmissionStatusWithNotification(id, "approved")
+	err = UpdateSubmissionStatusWithNotification(id, "processed")
 	if err == nil {
-		LogSystemActivity(fmt.Sprintf("Submission ID %d disetujui oleh admin", id))
+		LogSystemActivity(fmt.Sprintf("Submission ID %d diverifikasi oleh admin", id))
 	}
 	return err
 }
@@ -1358,10 +1360,6 @@ func GetSubmissionTracking(submissionID uint, userID uint) (dto.SubmissionTracki
 		LHUAvailable:  submission.LHU != nil,
 	}
 
-	if submission.Billing != nil {
-		resp.BillingStatus = submission.Billing.PaymentStatus
-	}
-
 	return resp, nil
 }
 
@@ -1380,11 +1378,11 @@ func GetSubmissionTrackingTimeline(
 	}
 
 	steps := []dto.TrackingStep{
-		{Step: 1, Label: "Pengajuan dibuat", Status: "completed"},
+		{Step: 1, Label: "Pengajuan dibuat", Status: "current"},
 		{Step: 2, Label: "Diverifikasi admin", Status: "pending"},
-		{Step: 3, Label: "Menunggu pembayaran", Status: "pending"},
-		{Step: 4, Label: "Sedang diproses lab", Status: "pending"},
-		{Step: 5, Label: "LHU tersedia", Status: "pending"},
+		{Step: 3, Label: "Sedang diproses lab", Status: "pending"},
+		{Step: 4, Label: "LHU tersedia", Status: "pending"},
+		{Step: 5, Label: "Berikan Penilaian", Status: "pending"},
 	}
 
 	currentStep := 1
@@ -1392,30 +1390,34 @@ func GetSubmissionTrackingTimeline(
 	switch submission.ProcessStatus {
 	case "pending_verification":
 		currentStep = 1
-		steps[0].Status = "current"
 
-	case "awaiting_payment", "menunggu_pembayaran":
+	case "approved", "awaiting_payment", "menunggu_pembayaran",
+		"awaiting_verification", "menunggu_verifikasi_pembayaran",
+		"processed", "diproses", "in_process":
 		currentStep = 3
+		steps[0].Status = "completed"
 		steps[1].Status = "completed"
 		steps[2].Status = "current"
 
-	case "awaiting_verification", "menunggu_verifikasi_pembayaran":
-		currentStep = 3
-		steps[1].Status = "completed"
-		steps[2].Status = "current"
-
-	case "processed", "diproses":
-		currentStep = 4
+	case "done", "selesai", "completed":
+		currentStep = 5
+		steps[0].Status = "completed"
 		steps[1].Status = "completed"
 		steps[2].Status = "completed"
-		steps[3].Status = "current"
-
-	case "done", "selesai":
-		currentStep = 5
-		for i := range steps[:4] {
-			steps[i].Status = "completed"
+		steps[3].Status = "completed"
+		if submission.LHU == nil {
+			steps[3].Label = "Pengujian selesai"
 		}
-		steps[4].Status = "current"
+
+		hasFeedback, err := repositories.FeedbackExistsBySubmissionID(submission.ID)
+		if err != nil {
+			return dto.SubmissionTrackingTimelineResponse{}, err
+		}
+		if hasFeedback {
+			steps[4].Status = "completed"
+		} else {
+			steps[4].Status = "current"
+		}
 	}
 
 	return dto.SubmissionTrackingTimelineResponse{
@@ -1959,34 +1961,6 @@ func ExportSubmissionsExcelLegacy(
 				f.SetCellValue("Tests", fmt.Sprintf("D%d", row), test.PriceAtMoment)
 				row++
 			}
-		}
-	}
-
-	// =========================
-	// SHEET 5: BILLING
-	// =========================
-	f.NewSheet("Billing")
-	billingHeaders := []string{"Submission ID", "Kode Billing", "Total Harga", "Status Pembayaran", "Tanggal Dibuat", "Tanggal Dibayar"}
-	for i, h := range billingHeaders {
-		cell, _ := excelize.CoordinatesToCellName(i+1, 1)
-		f.SetCellValue("Billing", cell, h)
-	}
-	f.SetCellStyle("Billing", "A1", "F1", headerStyle)
-	f.SetColWidth("Billing", "B", "F", 25)
-	row = 2
-	for _, s := range submissions {
-		if s.Billing != nil {
-			f.SetCellValue("Billing", fmt.Sprintf("A%d", row), s.ID)
-			f.SetCellValue("Billing", fmt.Sprintf("B%d", row), s.Billing.EBillingCode)
-			f.SetCellValue("Billing", fmt.Sprintf("C%d", row), s.Billing.TotalAmount)
-			f.SetCellValue("Billing", fmt.Sprintf("D%d", row), s.Billing.PaymentStatus)
-			if s.Billing.IssuedAt != nil {
-				f.SetCellValue("Billing", fmt.Sprintf("E%d", row), s.Billing.IssuedAt.Format("2006-01-02 15:04:05"))
-			}
-			if s.Billing.PaidAt != nil {
-				f.SetCellValue("Billing", fmt.Sprintf("F%d", row), s.Billing.PaidAt.Format("2006-01-02 15:04:05"))
-			}
-			row++
 		}
 	}
 

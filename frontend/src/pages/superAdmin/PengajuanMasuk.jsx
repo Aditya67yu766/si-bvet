@@ -1,12 +1,11 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { getAdminSubmissions, exportSubmissions } from "../../services/superAdminServices";
 import { apiFetch } from "../../services/api";
 import VerifiedSubmissionDeleteAction from "../../components/admin/VerifiedSubmissionDeleteAction";
 import ExportDropdownButton from "../../components/admin/ExportDropdownButton";
 import ExportNoticeToast from "../../components/admin/ExportNoticeToast";
 import { downloadExportResponse } from "../../utils/submissionExport";
-import BersihkanPengajuan from "./BersihkanPengajuan";
 
 const VERIF_CONFIG = {
   unverified: { label: "Belum Diverifikasi", bg: "bg-yellow-100", text: "text-yellow-700", dot: "bg-yellow-500" },
@@ -54,11 +53,7 @@ const PER_PAGE = 20;
 
 export default function PengajuanMasuk() {
   const navigate    = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
   const templateRef = useRef(null);
-
-  const activeTab = searchParams.get("tab") === "bersihkan" ? "bersihkan" : "masuk";
-  const [bersihkanRefreshKey, setBersihkanRefreshKey] = useState(0);
 
   // template
   const [uploadingTpl, setUploadingTpl] = useState(false);
@@ -108,25 +103,12 @@ export default function PengajuanMasuk() {
   };
 
   useEffect(() => {
-    if (activeTab !== "masuk") return;
     const timer = setTimeout(() => { fetchData(page); }, 0);
     return () => clearTimeout(timer);
-  }, [page, activeTab]);
-
-  const changeTab = (tab) => {
-    if (tab === "bersihkan") {
-      setSearchParams({ tab: "bersihkan" }, { replace: true });
-    } else {
-      setSearchParams({}, { replace: true });
-    }
-  };
+  }, [page]);
 
   const handleRefresh = () => {
-    if (activeTab === "bersihkan") {
-      setBersihkanRefreshKey(key => key + 1);
-    } else {
-      fetchData(page);
-    }
+    fetchData(page);
   };
 
   const handleUploadTemplate = async (file) => {
@@ -279,9 +261,7 @@ export default function PengajuanMasuk() {
           <div>
             <h1 className="text-xl font-bold text-[#233B6E]">Pengajuan Masuk</h1>
             <p className="text-xs text-gray-400 mt-0.5">
-              {activeTab === "bersihkan"
-                ? "Hapus permanen pengajuan dengan pembayaran yang sudah terverifikasi (khusus superadmin)"
-                : "Tinjauan dan verifikasi pengajuan uji sampel dari pelanggan"}
+              Tinjauan dan verifikasi pengajuan uji sampel dari pelanggan
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -299,51 +279,6 @@ export default function PengajuanMasuk() {
           </div>
         </div>
 
-        <div className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-gray-200 bg-white p-1 shadow-sm">
-          <button
-            type="button"
-            onClick={() => changeTab("masuk")}
-            aria-pressed={activeTab === "masuk"}
-            className={`flex items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm
-              font-semibold transition-all focus-visible:outline-none focus-visible:ring-2
-              focus-visible:ring-[#233B6E]/30
-              ${activeTab === "masuk"
-                ? "bg-[#233B6E] text-white shadow-sm"
-                : "text-gray-500 hover:bg-[#EEF0F8] hover:text-[#233B6E]"}`}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
-              strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 flex-shrink-0">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-              <polyline points="14 2 14 8 20 8"/>
-              <line x1="8" y1="13" x2="16" y2="13"/>
-              <line x1="8" y1="17" x2="16" y2="17"/>
-            </svg>
-            Daftar Pengajuan
-          </button>
-          <button
-            type="button"
-            onClick={() => changeTab("bersihkan")}
-            aria-pressed={activeTab === "bersihkan"}
-            className={`flex items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm
-              font-semibold transition-all focus-visible:outline-none focus-visible:ring-2
-              focus-visible:ring-[#233B6E]/30
-              ${activeTab === "bersihkan"
-                ? "bg-[#233B6E] text-white shadow-sm"
-                : "text-gray-500 hover:bg-[#EEF0F8] hover:text-[#233B6E]"}`}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
-              strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 flex-shrink-0">
-              <path d="M3 6h18"/>
-              <path d="M8 6V4h8v2"/>
-              <path d="m19 6-1 14H6L5 6"/>
-              <path d="M10 11v5M14 11v5"/>
-            </svg>
-            Bersihkan Pengajuan
-          </button>
-        </div>
-
-        {activeTab === "bersihkan" ? (
-          <BersihkanPengajuan embedded refreshKey={bersihkanRefreshKey} />
-        ) : (
-          <>
         {deleteNotice && (
           <div role="status" className={`rounded-xl border px-4 py-3 text-sm ${
             deleteNotice.cleanupPending
@@ -658,8 +593,6 @@ export default function PengajuanMasuk() {
             </div>
           </div>
         </div>
-          </>
-        )}
       </div>
 
       {tplSuccess && (

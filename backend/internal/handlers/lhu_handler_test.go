@@ -105,7 +105,7 @@ var _ = ginkgo.Describe("LHUHandler", func() {
 			gomega.Expect(mockService.uploadCalled).To(gomega.BeFalse())
 		})
 
-		ginkgo.It("returns bad request when file is missing", func() {
+		ginkgo.It("accepts LHU number without a file", func() {
 			router.POST("/submissions/:id/lhu", handler.UploadLHU)
 			body := &bytes.Buffer{}
 			writer := multipart.NewWriter(body)
@@ -117,8 +117,32 @@ var _ = ginkgo.Describe("LHUHandler", func() {
 
 			router.ServeHTTP(w, req)
 
-			gomega.Expect(w.Code).To(gomega.Equal(http.StatusBadRequest))
-			gomega.Expect(w.Body.String()).To(gomega.ContainSubstring("file LHU is required"))
+			gomega.Expect(w.Code).To(gomega.Equal(http.StatusOK))
+			gomega.Expect(w.Body.String()).To(gomega.ContainSubstring("LHU number saved successfully"))
+			gomega.Expect(mockService.uploadCalled).To(gomega.BeTrue())
+			gomega.Expect(mockService.uploadID).To(gomega.Equal(uint(123)))
+			gomega.Expect(mockService.uploadNoLHU).To(gomega.Equal("LHU-001"))
+			gomega.Expect(mockService.uploadPath).To(gomega.Equal(""))
+		})
+
+		ginkgo.It("completes submission without LHU when number and file are empty", func() {
+			router.POST("/submissions/:id/lhu", handler.UploadLHU)
+			body := &bytes.Buffer{}
+			writer := multipart.NewWriter(body)
+			gomega.Expect(writer.WriteField("no_lhu", "   ")).To(gomega.Succeed())
+			gomega.Expect(writer.Close()).To(gomega.Succeed())
+			req := httptest.NewRequest(http.MethodPost, "/submissions/123/lhu", body)
+			req.Header.Set("Content-Type", writer.FormDataContentType())
+			w = httptest.NewRecorder()
+
+			router.ServeHTTP(w, req)
+
+			gomega.Expect(w.Code).To(gomega.Equal(http.StatusOK))
+			gomega.Expect(w.Body.String()).To(gomega.ContainSubstring("diselesaikan tanpa LHU"))
+			gomega.Expect(mockService.uploadCalled).To(gomega.BeTrue())
+			gomega.Expect(mockService.uploadID).To(gomega.Equal(uint(123)))
+			gomega.Expect(mockService.uploadNoLHU).To(gomega.Equal(""))
+			gomega.Expect(mockService.uploadPath).To(gomega.Equal(""))
 		})
 
 		ginkgo.It("uploads LHU successfully", func() {

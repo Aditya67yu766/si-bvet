@@ -150,21 +150,14 @@ function StatCard({ label, value, total, color, loading, onClick }) {
   );
 }
 ​
-const STATUS_WAITING_PAYMENT = [
-  "awaiting_payment",
-  "menunggu_pembayaran",
-  "awaiting_verification",
-  "menunggu_verifikasi_pembayaran",
-];
-const STATUS_TESTING = ["processed", "diproses"];
+const STATUS_TESTING = ["processed", "diproses", "approved"];
 const STATUS_COMPLETED = ["done", "selesai", "completed"];
-​
+
 function buildStats(submissions) {
   const norm = s => (s.process_status ?? "").toLowerCase();
   return {
     total:                submissions.length,
     pending_verification: submissions.filter(s => norm(s) === "pending_verification").length,
-    waiting_payment:      submissions.filter(s => STATUS_WAITING_PAYMENT.includes(norm(s))).length,
     in_process:           submissions.filter(s => STATUS_TESTING.includes(norm(s))).length,
     completed:            submissions.filter(s => STATUS_COMPLETED.includes(norm(s))).length,
     rejected:             submissions.filter(s => norm(s) === "rejected").length,
@@ -230,12 +223,6 @@ export default function CustomerBeranda() {
       label: "Sampel Menunggu Verifikasi",
       key:   "pending_verification",
       color: "#F97316",
-      to:    "/customer/pengajuan-saya",
-    },
-    {
-      label: "Sampel Menunggu Pembayaran",
-      key:   "waiting_payment",
-      color: "#A78BFA",
       to:    "/customer/pengajuan-saya",
     },
     {
@@ -305,6 +292,10 @@ export default function CustomerBeranda() {
           ))}
         </div>
       </SectionCard>
+
+      <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+        <strong>Keterangan:</strong> Dokumen sudah lengkap, silakan kirim sampel untuk proses pengujian.
+      </div>
     </div>
   );
 }

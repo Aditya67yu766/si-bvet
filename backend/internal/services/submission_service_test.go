@@ -35,7 +35,7 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 		db.DB = gdb
 
 		// Auto migrate minimal models used
-		err = db.DB.AutoMigrate(&models.User{}, &models.Customer{}, &models.Admin{}, &models.Notification{}, &models.Submission{}, &models.SubmissionDraft{}, &models.SubmissionSampleTemplate{}, &models.Sample{}, &models.TestService{}, &models.TestRequest{}, &models.Billing{}, &models.LhuDocument{})
+		err = db.DB.AutoMigrate(&models.User{}, &models.Customer{}, &models.Admin{}, &models.Notification{}, &models.Submission{}, &models.SubmissionDraft{}, &models.SubmissionSampleTemplate{}, &models.Sample{}, &models.TestService{}, &models.TestRequest{}, &models.Billing{}, &models.LhuDocument{}, &models.Feedback{}, &models.FeedbackAnswer{})
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 	})
 
@@ -349,7 +349,7 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 	})
 
 	ginkgo.Describe("GetSubmissionTracking", func() {
-		ginkgo.It("returns billing and lhu availability for owned submission", func() {
+		ginkgo.It("returns process status and lhu availability for owned submission", func() {
 			// Arrange
 			sub := models.Submission{
 				UserID:        77,
@@ -359,9 +359,6 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 				ProcessStatus: "processed",
 			}
 			gomega.Expect(db.DB.Create(&sub).Error).ToNot(gomega.HaveOccurred())
-
-			bill := models.Billing{SubmissionID: sub.ID, PaymentStatus: "paid", TotalAmount: 10000}
-			gomega.Expect(db.DB.Create(&bill).Error).ToNot(gomega.HaveOccurred())
 
 			lhu := models.LhuDocument{SubmissionID: sub.ID, NoLhu: "LHU-001", FilePath: "uploads/lhu.pdf"}
 			gomega.Expect(db.DB.Create(&lhu).Error).ToNot(gomega.HaveOccurred())
@@ -373,7 +370,6 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			gomega.Expect(resp.SubmissionID).To(gomega.Equal(sub.ID))
 			gomega.Expect(resp.ProcessStatus).To(gomega.Equal("processed"))
-			gomega.Expect(resp.BillingStatus).To(gomega.Equal("paid"))
 			gomega.Expect(resp.LHUAvailable).To(gomega.BeTrue())
 		})
 
@@ -405,10 +401,9 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 				expectLabel string
 			}{
 				{status: "pending_verification", expectStep: 1, expectLabel: "Pengajuan dibuat"},
-				{status: "awaiting_payment", expectStep: 3, expectLabel: "Menunggu pembayaran"},
-				{status: "awaiting_verification", expectStep: 3, expectLabel: "Menunggu pembayaran"},
-				{status: "processed", expectStep: 4, expectLabel: "Sedang diproses lab"},
-				{status: "done", expectStep: 5, expectLabel: "LHU tersedia"},
+				{status: "approved", expectStep: 3, expectLabel: "Sedang diproses lab"},
+				{status: "processed", expectStep: 3, expectLabel: "Sedang diproses lab"},
+				{status: "done", expectStep: 5, expectLabel: "Berikan Penilaian"},
 			}
 
 			for i, tc := range testCases {
@@ -431,7 +426,7 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 
 		ginkgo.It("maps statuses to timeline steps correctly", func() {
 			// Arrange: create submission for user 7 with different statuses and assert mapping
-			sub := models.Submission{UserID: 7, ProcessStatus: "awaiting_payment", NoTicket: "TCK-test-3"}
+			sub := models.Submission{UserID: 7, ProcessStatus: "processed", NoTicket: "TCK-test-3"}
 			gomega.Expect(db.DB.Create(&sub).Error).ToNot(gomega.HaveOccurred())
 
 			// Act
@@ -455,6 +450,30 @@ var _ = ginkgo.Describe("SubmissionService", func() {
 			// Assert
 			gomega.Expect(err).To(gomega.HaveOccurred())
 			gomega.Expect(err.Error()).To(gomega.ContainSubstring("unauthorized"))
+		})
+
+		ginkgo.It("marks the assessment step completed when feedback is linked to the submission", func() {
+			sub := models.Submission{UserID: 121, ProcessStatus: "done", NoTicket: "TCK-test-5", TypeService: "Aktif", PurposeOfTest: "diagnosis"}
+			gomega.Expect(db.DB.Create(&sub).Error).ToNot(gomega.HaveOccurred())
+
+			submissionID := sub.ID
+			feedback := models.Feedback{
+				Fullname:     "Pelanggan",
+				Email:        "pelanggan@example.com",
+				TypeService:  "Aktif",
+				SubmissionID: &submissionID,
+			}
+			gomega.Expect(db.DB.Create(&feedback).Error).ToNot(gomega.HaveOccurred())
+
+			resp, err := GetSubmissionTrackingTimeline(sub.ID, 121)
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(resp.CurrentStep).To(gomega.Equal(5))
+			gomega.Expect(resp.Timeline).To(gomega.HaveLen(5))
+			gomega.Expect(resp.Timeline[4].Label).To(gomega.Equal("Berikan Penilaian"))
+			gomega.Expect(resp.Timeline[4].Status).To(gomega.Equal("completed"))
+			for _, step := range resp.Timeline {
+				gomega.Expect(step.Status).To(gomega.Equal("completed"))
+			}
 		})
 	})
 

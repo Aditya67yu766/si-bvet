@@ -21,6 +21,14 @@ func CreateFeedback(req dto.FeedbackRequest) error {
 		TypeService:   req.TypeService,
 	}
 
+	if req.SubmissionID != nil && *req.SubmissionID > 0 {
+		if _, err := repositories.GetSubmissionByID(*req.SubmissionID); err != nil {
+			return fmt.Errorf("pengajuan tidak ditemukan")
+		}
+		submissionID := *req.SubmissionID
+		feedback.SubmissionID = &submissionID
+	}
+
 	err := db.DB.Transaction(func(tx *gorm.DB) error {
 		if err := repositories.CreateFeedbackTx(tx, &feedback); err != nil {
 			return err

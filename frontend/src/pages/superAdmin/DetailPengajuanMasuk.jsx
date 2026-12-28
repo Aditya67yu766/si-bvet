@@ -25,15 +25,6 @@ const getDocUrl = (path) => {
   return `${apiBase}${clean}`;
 };
 
-const STATUS_CFG = {
-  pending_verification: { label: "Menunggu Verifikasi", bg: "bg-yellow-100 text-yellow-700" },
-  reviewing:            { label: "Kaji Ulang",          bg: "bg-orange-100 text-orange-700" },
-  awaiting_payment:     { label: "Menunggu Pembayaran", bg: "bg-blue-100 text-blue-700"   },
-  in_process:           { label: "Proses Pengujian",    bg: "bg-purple-100 text-purple-700" },
-  done:                 { label: "Selesai",             bg: "bg-green-100 text-green-700"  },
-  rejected:             { label: "Ditolak",             bg: "bg-red-100 text-red-600"      },
-};
-
 const VERIF_CFG = {
   unverified: { label: "Belum Diverifikasi", bg: "bg-yellow-100 text-yellow-700" },
   verified:   { label: "Sudah Diverifikasi", bg: "bg-green-100 text-green-700" },
@@ -185,14 +176,14 @@ export default function DetailPengajuanMasuk() {
   const attDocs = Array.isArray(attRaw) ? attRaw : (attRaw ? [attRaw] : []);
 
   const handleApprove = async () => {
-    if (!window.confirm("Setujui pengajuan ini? Otomatis masuk ke Proses Pembayaran.")) return;
+    if (!window.confirm("Verifikasi pengajuan ini? Status akan masuk ke Proses Pengujian.")) return;
     setLoading(true); setError(""); setSuccess("");
     try {
       const res  = await approveSubmission(id);
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? json.message ?? "Gagal menyetujui.");
-      setSuccess("Pengajuan berhasil disetujui.");
-      setSubmission(p => ({ ...p, process_status: "approved" }));
+      if (!res.ok) throw new Error(json.error ?? json.message ?? "Gagal memverifikasi.");
+      setSuccess("Pengajuan berhasil diverifikasi. Dokumen dinyatakan lengkap dan siap diproses.");
+      setSubmission(p => ({ ...p, process_status: "processed" }));
     } catch (e) { setError(e.message); }
     finally { setLoading(false); }
   };
@@ -403,10 +394,14 @@ export default function DetailPengajuanMasuk() {
                 </tr>
               </tfoot>
             </table>
-            <p className="text-[11px] text-gray-400 mt-2 italic">*Estimasi berdasarkan tarif layanan &amp; jumlah sampel. Total tagihan final ditetapkan admin.</p>
+            <p className="text-[11px] text-gray-400 mt-2 italic">*Estimasi berdasarkan tarif layanan &amp; jumlah sampel.</p>
           </div>
         </Card>
       )}
+
+      <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+        <strong>Keterangan:</strong> Dokumen sudah lengkap, silakan kirim sampel untuk proses pengujian.
+      </div>
 
       {isPending && (
         <div className="flex gap-3">
@@ -414,7 +409,7 @@ export default function DetailPengajuanMasuk() {
             className="flex-1 bg-[#233B6E] hover:bg-[#1a2d56] text-white font-bold
               py-3 rounded-xl transition-all disabled:opacity-60
               disabled:cursor-not-allowed text-sm">
-            {loading ? "Memproses..." : "✓ Setujui Pengajuan"}
+            {loading ? "Memproses..." : "✓ Verifikasi Pengajuan"}
           </button>
           <button onClick={handleReject} disabled={loading}
             className="flex-1 bg-red-50 hover:bg-red-100 text-red-600 font-bold
@@ -435,7 +430,7 @@ export default function DetailPengajuanMasuk() {
       {!isPending && status !== "rejected" && (
         <div className="bg-green-50 border border-green-200 rounded-xl px-4 py-3
           text-green-700 text-sm font-medium text-center">
-          Pengajuan ini sudah disetujui — lanjutkan proses di menu <strong>Proses Pembayaran</strong>.
+          Pengajuan ini sudah diverifikasi. Dokumen dinyatakan lengkap — proses pengujian dan unggah LHU dilakukan di menu <strong>Proses Pengujian</strong>.
         </div>
       )}
     </div>

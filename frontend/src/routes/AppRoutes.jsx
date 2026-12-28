@@ -22,7 +22,6 @@ import RegistrasiPelanggan         from "../pages/admin/RegistrasiPelanggan";
 import DetailPelanggan             from "../pages/admin/DetailPelanggan";
 import AdminPengajuanMasuk         from "../pages/admin/PengajuanMasuk";
 import AdminDetailPengajuan        from "../pages/admin/DetailPengajuanMasuk";
-import AdminProsesPengujian        from "../pages/admin/ProsesPengujian";
 import AdminLaporanHasilUji        from "../pages/admin/LaporanHasilUji";
 import AdminLaporanPengaduan       from "../pages/admin/LaporanPengaduan";
 import AdminDetailLaporanPengaduan from "../pages/admin/DetailLaporanPengaduan";
@@ -35,7 +34,6 @@ import SuperAdminRegistrasiPelanggan from "../pages/superAdmin/RegistrasiPelangg
 import SuperAdminDetailPelanggan     from "../pages/superAdmin/DetailPelanggan";
 import SuperAdminPengajuanMasuk      from "../pages/superAdmin/PengajuanMasuk";
 import SuperAdminDetailPengajuan     from "../pages/superAdmin/DetailPengajuanMasuk";
-import SuperAdminProsesPengujian     from "../pages/superAdmin/ProsesPengujian";
 import SuperAdminLaporanHasilUji     from "../pages/superAdmin/LaporanHasilUji";
 import ManajemenAkun                 from "../pages/superAdmin/ManajemenAkun";
 import SuperAdminKatalog             from "../pages/superAdmin/KatalogPengujian";
@@ -58,7 +56,6 @@ import PenilaianKepuasan  from "../pages/customer/PenilaianKepuasan";
 import PengajuanUjiSampel from "../pages/customer/PengajuanUjiSampel";
 import CustomerBimtekMagang from "../pages/customer/BimtekMagang";
 import BimtekMagangApplications from "../pages/admin/BimtekMagang";
-import BimtekMagangBilling from "../pages/admin/BimtekMagangBilling";
 
 function PrivateRoute({ children, allowedRoles }) {
   const location = useLocation();
@@ -91,9 +88,7 @@ export default function AppRoutes() {
         <Route path="registrasi-pelanggan/:id"     element={<DetailPelanggan />} />
         <Route path="pengajuan-masuk"              element={<AdminPengajuanMasuk />} />
         <Route path="bimtek-magang"                element={<BimtekMagangApplications />} />
-        <Route path="bimtek-magang/pembayaran"     element={<BimtekMagangBilling />} />
         <Route path="pengajuan-masuk/detail/:id"   element={<AdminDetailPengajuan />} />
-        <Route path="proses-pengujian"             element={<AdminProsesPengujian />} />
         <Route path="laporan-hasil-uji"            element={<AdminLaporanHasilUji />} />
         <Route path="laporan-pengaduan"            element={<AdminLaporanPengaduan />} />
         <Route path="laporan-pengaduan/:id"        element={<AdminDetailLaporanPengaduan />} />
@@ -110,11 +105,8 @@ export default function AppRoutes() {
         <Route path="registrasi-pelanggan"         element={<SuperAdminRegistrasiPelanggan />} />
         <Route path="registrasi-pelanggan/:id"     element={<SuperAdminDetailPelanggan />} />
         <Route path="pengajuan-masuk"              element={<SuperAdminPengajuanMasuk />} />
-        <Route path="bersihkan-pengajuan"          element={<Navigate to="/superadmin/pengajuan-masuk?tab=bersihkan" replace />} />
         <Route path="bimtek-magang"                element={<BimtekMagangApplications />} />
-        <Route path="bimtek-magang/pembayaran"     element={<BimtekMagangBilling />} />
         <Route path="pengajuan-masuk/detail/:id"   element={<SuperAdminDetailPengajuan />} />
-        <Route path="proses-pengujian"             element={<SuperAdminProsesPengujian />} />
         <Route path="laporan-hasil-uji"            element={<SuperAdminLaporanHasilUji />} />
         <Route path="manajemen-akun"               element={<ManajemenAkun />} />
         <Route path="katalog-pengujian"            element={<SuperAdminKatalog />} />

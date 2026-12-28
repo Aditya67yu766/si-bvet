@@ -776,7 +776,7 @@ var _ = ginkgo.Describe("SubmissionHandler", func() {
 			mockService.trackingResp = dto.SubmissionTrackingTimelineResponse{
 				SubmissionID:  123,
 				CurrentStep:   3,
-				CurrentStatus: "awaiting_payment",
+				CurrentStatus: "processed",
 			}
 			router.GET("/submissions/:id/tracking", withUserID(42), handler.GetSubmissionTrackingTimeline)
 			req := httptest.NewRequest(http.MethodGet, "/submissions/123/tracking", nil)
@@ -786,7 +786,7 @@ var _ = ginkgo.Describe("SubmissionHandler", func() {
 
 			gomega.Expect(w.Code).To(gomega.Equal(http.StatusOK))
 			gomega.Expect(w.Body.String()).To(gomega.ContainSubstring("Tracking timeline retrieved successfully"))
-			gomega.Expect(w.Body.String()).To(gomega.ContainSubstring("awaiting_payment"))
+			gomega.Expect(w.Body.String()).To(gomega.ContainSubstring("processed"))
 			gomega.Expect(mockService.trackingCalled).To(gomega.BeTrue())
 		})
 	})

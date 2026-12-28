@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
 import {
   getBimtekMagangApplications,
   getBimtekMagangDocument,
@@ -20,6 +19,8 @@ const DOCUMENTS = [
 ];
 
 const VERIFIED_STATUSES = new Set(["Berkas Terverifikasi", "Surat Balasan Terkirim"]);
+const DEFAULT_MAGANG_VERIFICATION_NOTE = "Berkas persyaratan sudah lengkap dan memenuhi ketentuan.";
+const isPendingReview = (application) => application.status === "Menunggu Verifikasi";
 
 const STATUS_FILTERS = [
   { value: "all", label: "Semua" },
@@ -46,6 +47,35 @@ const statusBadgeClass = (status) =>
         ? "bg-blue-100 text-blue-800"
         : "bg-yellow-100 text-yellow-800";
 
+const statusCardTheme = (status) => {
+  if (status === "Berkas Terverifikasi") {
+    return {
+      card: "border-green-200 border-l-4 border-l-green-500 ring-1 ring-green-100",
+      header: "border-green-100 bg-gradient-to-r from-green-50 via-white to-emerald-50",
+      label: "text-green-700",
+    };
+  }
+  if (status === "Berkas Tidak Terverifikasi") {
+    return {
+      card: "border-red-200 border-l-4 border-l-red-500 ring-1 ring-red-100",
+      header: "border-red-100 bg-gradient-to-r from-red-50 via-white to-rose-50",
+      label: "text-red-700",
+    };
+  }
+  if (status === "Surat Balasan Terkirim") {
+    return {
+      card: "border-blue-200 border-l-4 border-l-blue-500 ring-1 ring-blue-100",
+      header: "border-blue-100 bg-gradient-to-r from-blue-50 via-white to-sky-50",
+      label: "text-blue-700",
+    };
+  }
+  return {
+    card: "border-amber-200 border-l-4 border-l-amber-400 ring-1 ring-amber-100",
+    header: "border-amber-100 bg-gradient-to-r from-amber-50 via-white to-yellow-50",
+    label: "text-amber-700",
+  };
+};
+
 function formatDate(value) {
   return value
     ? new Date(value).toLocaleDateString("id-ID", {
@@ -54,6 +84,18 @@ function formatDate(value) {
         year: "numeric",
       })
     : "-";
+}
+
+function applicationNumber(application) {
+  return application?.application_no ?? application?.id ?? "-";
+}
+
+function formatRupiah(value) {
+  return new Intl.NumberFormat("id-ID", {
+    style: "currency",
+    currency: "IDR",
+    maximumFractionDigits: 0,
+  }).format(value ?? 0);
 }
 
 function sanitizeFilePart(value) {
@@ -81,9 +123,10 @@ function extensionOf(url, blobType = "") {
 }
 
 function documentFileName(application, document, url, blob) {
-  const customer = sanitizeFilePart(application.user_info?.fullname) || `Pengajuan-${application.id}`;
+  const number = applicationNumber(application);
+  const customer = sanitizeFilePart(application.user_info?.fullname) || `Pengajuan-${number}`;
   const label = sanitizeFilePart(document.label) || "Dokumen";
-  return `${label} - ${customer} - ${application.id}${extensionOf(url, blob?.type)}`;
+  return `${label} - ${customer} - ${number}${extensionOf(url, blob?.type)}`;
 }
 
 export default function BimtekMagangApplications() {
@@ -93,8 +136,11 @@ export default function BimtekMagangApplications() {
   const [success, setSuccess] = useState("");
   const [downloading, setDownloading] = useState("");
   const [reviewNotes, setReviewNotes] = useState({});
+  const [verificationNotes, setVerificationNotes] = useState({});
   const [replyFiles, setReplyFiles] = useState({});
   const [actioning, setActioning] = useState("");
+  const [reviewDialog, setReviewDialog] = useState(null);
+  const [reviewDialogError, setReviewDialogError] = useState("");
   const [search, setSearch] = useState("");
   const [deletionTarget, setDeletionTarget] = useState(null);
   const [deletePassword, setDeletePassword] = useState("");
@@ -111,8 +157,6 @@ export default function BimtekMagangApplications() {
   const [bulkFailures, setBulkFailures] = useState([]);
   const [bulkRunning, setBulkRunning] = useState(false);
   const [bulkProgress, setBulkProgress] = useState({ done: 0, total: 0 });
-  const isSuperAdmin = useLocation().pathname.startsWith("/superadmin");
-
   const loadApplications = useCallback(async () => {
     try {
       const response = await getBimtekMagangApplications();
@@ -204,7 +248,7 @@ export default function BimtekMagangApplications() {
 
       writeImageViewer(preview, {
         title: doc.label,
-        subtitle: `${application.user_info?.fullname ?? "Customer"} · Pengajuan #${application.id}`,
+        subtitle: `${application.user_info?.fullname ?? "Customer"} · Pengajuan #${applicationNumber(application)}`,
         fileName: documentFileName(application, doc, url, blob),
         dataUrl: await blobToDataUrl(blob),
       });
@@ -219,18 +263,20 @@ export default function BimtekMagangApplications() {
 
   const reviewApplication = async (application, verified) => {
     const note = (reviewNotes[application.id] ?? "").trim();
+    const verificationNote = (verificationNotes[application.id] ?? DEFAULT_MAGANG_VERIFICATION_NOTE).trim();
     if (!verified && !note) {
-      setError("Isi alasan berkas tidak terverifikasi terlebih dahulu.");
-      return;
+      return "Isi alasan berkas tidak terverifikasi terlebih dahulu.";
+    }
+    if (verified && application.request_type === "magang" && !verificationNote) {
+      return "Keterangan verifikasi wajib diisi.";
     }
     const replyFile = replyFiles[application.id];
-    if (verified && !replyFile) {
-      setError("Unggah surat balasan PDF sebelum memverifikasi pengajuan.");
-      return;
+    if (verified && application.request_type !== "magang" && !replyFile) {
+      return "Unggah surat balasan PDF sebelum memverifikasi pengajuan.";
     }
-    if (verified && (replyFile.size === 0 || replyFile.size > 10 * 1024 * 1024 || !replyFile.name.toLowerCase().endsWith(".pdf"))) {
-      setError("Surat balasan harus berupa PDF berukuran maksimal 10 MB.");
-      return;
+    if (verified && application.request_type !== "magang"
+      && (replyFile.size === 0 || replyFile.size > 10 * 1024 * 1024 || !replyFile.name.toLowerCase().endsWith(".pdf"))) {
+      return "Surat balasan harus berupa PDF berukuran maksimal 10 MB.";
     }
     const key = `${application.id}-review`;
     setActioning(key);
@@ -238,7 +284,12 @@ export default function BimtekMagangApplications() {
     setSuccess("");
     try {
       let response;
-      if (verified) {
+      if (verified && application.request_type === "magang") {
+        response = await reviewBimtekMagangApplication(application.id, {
+          verified,
+          note: verificationNote,
+        });
+      } else if (verified) {
         const formData = new FormData();
         formData.append("reply_letter", replyFile);
         response = await verifyBimtekMagangApplicationWithReplyLetter(application.id, formData);
@@ -248,16 +299,52 @@ export default function BimtekMagangApplications() {
       const json = await response.json();
       if (!response.ok) throw new Error(json.error ?? "Gagal menyimpan verifikasi.");
       setSuccess(verified
-        ? "Dokumen berhasil diverifikasi dan surat balasan tersimpan."
+        ? application.request_type === "magang"
+          ? "Pengajuan berhasil diverifikasi dan keterangan verifikasi disampaikan."
+          : "Dokumen berhasil diverifikasi dan surat balasan tersimpan."
         : "Status pengajuan diperbarui menjadi tidak terverifikasi.");
       setReviewNotes((current) => ({ ...current, [application.id]: "" }));
+      setVerificationNotes((current) => ({ ...current, [application.id]: "" }));
       setReplyFiles((current) => ({ ...current, [application.id]: null }));
       await loadApplications();
+      return "";
     } catch (err) {
-      setError(err.message ?? "Gagal menyimpan verifikasi dan surat balasan.");
+      const message = err.message ?? "Gagal menyimpan verifikasi dan surat balasan.";
+      setError(message);
+      return message;
     } finally {
       setActioning("");
     }
+  };
+
+  const openReviewDialog = (application, action) => {
+    setReviewDialogError("");
+    if (action === "verify" && application.request_type === "magang") {
+      setVerificationNotes((current) => (
+        (current[application.id] ?? "").trim()
+          ? current
+          : { ...current, [application.id]: DEFAULT_MAGANG_VERIFICATION_NOTE }
+      ));
+    }
+    setReviewDialog({ application, action });
+  };
+
+  const closeReviewDialog = useCallback(() => {
+    if (actioning) return;
+    setReviewDialog(null);
+    setReviewDialogError("");
+  }, [actioning]);
+
+  const confirmReviewDialog = async () => {
+    if (!reviewDialog) return;
+    const verified = reviewDialog.action === "verify";
+    setReviewDialogError("");
+    const message = await reviewApplication(reviewDialog.application, verified);
+    if (message) {
+      setReviewDialogError(message);
+      return;
+    }
+    setReviewDialog(null);
   };
 
   const sendReplyLetter = async (application) => {
@@ -433,7 +520,8 @@ export default function BimtekMagangApplications() {
       } catch (err) {
         failures.push({
           id: application.id,
-          name: application.user_info?.fullname ?? `Pengajuan #${application.id}`,
+          number: applicationNumber(application),
+          name: application.user_info?.fullname ?? `Pengajuan #${applicationNumber(application)}`,
           message: err.message ?? failureMessage,
         });
         if (authFailed) break;
@@ -473,15 +561,16 @@ export default function BimtekMagangApplications() {
   };
 
   useEffect(() => {
-    if (!bulkOpen && !deletionTarget) return undefined;
+    if (!bulkOpen && !deletionTarget && !reviewDialog) return undefined;
     const onKeyDown = (event) => {
       if (event.key !== "Escape") return;
+      if (reviewDialog) closeReviewDialog();
       if (bulkOpen) closeBulkDelete();
       if (deletionTarget) closeDeleteDialog();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [bulkOpen, deletionTarget, actioning, bulkRunning, closeBulkDelete, closeDeleteDialog]);
+  }, [bulkOpen, deletionTarget, reviewDialog, actioning, bulkRunning, closeBulkDelete, closeDeleteDialog, closeReviewDialog]);
 
   const normalizedSearch = search.trim().toLocaleLowerCase("id-ID");
   const searchFiltered = applications.filter((application) => {
@@ -513,6 +602,22 @@ export default function BimtekMagangApplications() {
 
   const verifiedVisible = filteredApplications.filter(isVerifiedApplication);
 
+  const reviewTarget = reviewDialog?.application ?? null;
+  const isVerifyDialog = reviewDialog?.action === "verify";
+  const isReviewSubmitting = Boolean(reviewDialog) && actioning === `${reviewDialog.application.id}-review`;
+  const reviewNoteValue = reviewTarget ? (reviewNotes[reviewTarget.id] ?? "") : "";
+  const verifyNoteValue = reviewTarget
+    ? (verificationNotes[reviewTarget.id] ?? DEFAULT_MAGANG_VERIFICATION_NOTE)
+    : "";
+  const reviewReplyFile = reviewTarget ? replyFiles[reviewTarget.id] : null;
+  const canConfirmReview = Boolean(reviewDialog) && (
+    isVerifyDialog
+      ? reviewTarget.request_type === "magang"
+        ? verifyNoteValue.trim().length > 0
+        : Boolean(reviewReplyFile)
+      : reviewNoteValue.trim().length > 0
+  );
+
   return (
     <div className="space-y-5">
       <header>
@@ -534,46 +639,90 @@ export default function BimtekMagangApplications() {
         />
       </label>
 
-      <div className="rounded-2xl border border-gray-200 bg-white p-3 shadow-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="mr-1 text-xs font-semibold text-gray-400">Jenis</span>
-          {TYPE_FILTERS.map((option) => (
-            <button key={option.value} type="button"
-              onClick={() => setTypeFilter(option.value)}
-              className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-all ${
-                typeFilter === option.value
-                  ? "border-[#233B6E] bg-[#233B6E] text-white"
-                  : "border-gray-200 bg-white text-gray-500 hover:border-[#233B6E] hover:text-[#233B6E]"
-              }`}>
-              {option.label}
+      <div className="rounded-2xl border border-[#D9E1F2] bg-white p-4 shadow-sm">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+              strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5 text-[#415F9D]" aria-hidden="true">
+              <path d="M3 5h18l-7 8v5l-4 2v-7L3 5Z" />
+            </svg>
+            Filter pengajuan
+          </p>
+          {(typeFilter !== "all" || statusFilter !== "all") && (
+            <button type="button"
+              onClick={() => {
+                setTypeFilter("all");
+                setStatusFilter("all");
+              }}
+              className="rounded-md px-2 py-1 text-[11px] font-semibold text-[#415F9D] transition-colors hover:bg-[#EEF0F8] hover:text-[#233B6E]">
+              Reset filter
             </button>
-          ))}
+          )}
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-gray-100 pt-3">
-          <span className="mr-1 text-xs font-semibold text-gray-400">Status</span>
-          {STATUS_FILTERS.map((option) => {
-            const count = option.value === "all"
-              ? typeFiltered.length
-              : (statusCounts[option.value] ?? 0);
-            return (
-              <button key={option.value} type="button"
-                onClick={() => setStatusFilter(option.value)}
-                className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-all ${
-                  statusFilter === option.value
-                    ? "border-[#233B6E] bg-[#233B6E] text-white"
-                    : "border-gray-200 bg-white text-gray-500 hover:border-[#233B6E] hover:text-[#233B6E]"
-                }`}>
-                {option.label}
-                {count > 0 && (
-                  <span className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold ${
-                    statusFilter === option.value ? "bg-white/20 text-white" : "bg-gray-100 text-gray-500"
-                  }`}>
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block min-w-0">
+            <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-wide text-[#64748B]">
+              Jenis pengajuan
+            </span>
+            <span className="relative block">
+              <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-[#415F9D]">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+                  strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+                  <path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
+                  <path d="M14 3v6h6M9 14h6m-6 4h6" />
+                </svg>
+              </span>
+              <select value={typeFilter}
+                onChange={(event) => setTypeFilter(event.target.value)}
+                className="w-full cursor-pointer appearance-none truncate rounded-xl border border-[#D9E1F2] bg-[#F8F9FC] py-2.5 pl-10 pr-10 text-sm font-semibold text-[#233B6E] outline-none transition hover:border-[#415F9D] focus:border-[#415F9D] focus:bg-white focus:ring-2 focus:ring-[#415F9D]/20">
+                {TYPE_FILTERS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3 text-[#415F9D]">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                  strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </span>
+            </span>
+          </label>
+          <label className="block min-w-0">
+            <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-wide text-[#64748B]">
+              Status pengajuan
+            </span>
+            <span className="relative block">
+              <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-[#415F9D]">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+                  strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+                  <path d="M9 11l3 3 8-8" />
+                  <path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9" />
+                </svg>
+              </span>
+              <select value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value)}
+                className="w-full cursor-pointer appearance-none truncate rounded-xl border border-[#D9E1F2] bg-[#F8F9FC] py-2.5 pl-10 pr-10 text-sm font-semibold text-[#233B6E] outline-none transition hover:border-[#415F9D] focus:border-[#415F9D] focus:bg-white focus:ring-2 focus:ring-[#415F9D]/20">
+                {STATUS_FILTERS.map((option) => {
+                  const count = option.value === "all"
+                    ? typeFiltered.length
+                    : (statusCounts[option.value] ?? 0);
+                  return (
+                    <option key={option.value} value={option.value}>
+                      {option.label} ({count})
+                    </option>
+                  );
+                })}
+              </select>
+              <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3 text-[#415F9D]">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                  strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </span>
+            </span>
+          </label>
         </div>
       </div>
 
@@ -596,195 +745,223 @@ export default function BimtekMagangApplications() {
         </button>
       </div>
 
-      <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        {loading ? (
-          <p className="p-6 text-sm text-gray-500">Memuat pengajuan...</p>
-        ) : applications.length === 0 ? (
-          <p className="p-6 text-sm text-gray-500">Belum ada pengajuan BIMTEK/Magang.</p>
-        ) : filteredApplications.length === 0 ? (
-          <p className="p-6 text-sm text-gray-500">Tidak ada pengajuan yang cocok dengan pencarian atau filter.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-left text-sm">
-              <thead className="bg-[#EEF0F8] text-xs uppercase tracking-wide text-[#233B6E]">
-                <tr>
-                  <th className="px-4 py-3">Pemohon</th>
-                  <th className="px-4 py-3">Jenis / Topik</th>
-                  <th className="px-4 py-3">Periode</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Dokumen</th>
-                  <th className="px-4 py-3">Tindakan</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {filteredApplications.map((application) => {
-                  const user = application.user_info ?? {};
-                  return (
-                    <tr key={application.id} className="align-top">
-                      <td className="px-4 py-4">
-                        <p className="font-semibold text-gray-800">{user.fullname ?? "Customer"}</p>
-                        <p className="mt-1 text-xs text-gray-500">{user.institution || "-"}</p>
-                        <p className="mt-1 text-xs text-gray-500">{user.email ?? ""}</p>
-                        <p className="mt-1 text-xs text-gray-500">{user.phone ?? ""}</p>
-                      </td>
-                      <td className="max-w-sm px-4 py-4">
-                        <p className="font-semibold text-[#233B6E]">
-                          {application.request_type === "bimtek" ? "Bimbingan Teknis" : "Magang / Penelitian"}
+      {loading ? (
+        <div className="rounded-2xl border border-gray-200 bg-white p-6 text-sm text-gray-500 shadow-sm">
+          Memuat pengajuan...
+        </div>
+      ) : applications.length === 0 ? (
+        <div className="rounded-2xl border border-gray-200 bg-white p-6 text-sm text-gray-500 shadow-sm">
+          Belum ada pengajuan BIMTEK/Magang.
+        </div>
+      ) : filteredApplications.length === 0 ? (
+        <div className="rounded-2xl border border-gray-200 bg-white p-6 text-sm text-gray-500 shadow-sm">
+          Tidak ada pengajuan yang cocok dengan pencarian atau filter.
+        </div>
+      ) : (
+        <div className="grid gap-4">
+          {filteredApplications.map((application) => {
+            const user = application.user_info ?? {};
+            const isMagang = application.request_type === "magang";
+            const isRejected = application.status === "Berkas Tidak Terverifikasi";
+            const theme = statusCardTheme(application.status);
+            return (
+              <article key={application.id}
+                className={`flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-white shadow-sm transition hover:shadow-md ${theme.card}`}>
+                <div className={`flex flex-wrap items-start justify-between gap-3 border-b px-5 py-4 ${theme.header}`}>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex shrink-0 rounded-md bg-white/80 px-2 py-0.5 text-[11px] font-bold text-[#233B6E] ring-1 ring-black/5">
+                        #{applicationNumber(application)}
+                      </span>
+                      <h2 className="break-words text-base font-bold text-[#233B6E]">
+                        {user.fullname || "Customer"}
+                      </h2>
+                      <span className={`inline-flex shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        isMagang ? "bg-amber-100 text-amber-800" : "bg-blue-100 text-blue-800"
+                      }`}>
+                        {isMagang ? "Magang / Penelitian" : "Bimbingan Teknis"}
+                      </span>
+                    </div>
+                    <p className="mt-1 break-words text-xs text-gray-500">
+                      {user.institution || "Instansi belum diisi"}
+                    </p>
+                    <p className={`mt-1 text-[11px] font-medium ${theme.label}`}>
+                      Dikirim {formatDate(application.created_at)}
+                    </p>
+                  </div>
+                  <span className={`inline-flex shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${
+                    statusBadgeClass(application.status)
+                  }`}>
+                    {application.status}
+                  </span>
+                </div>
+
+                <div className="flex flex-1 flex-col gap-4 px-5 py-4">
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    <div className="min-w-0 space-y-4">
+                      <dl className="grid gap-2 text-xs sm:grid-cols-2">
+                        <div className="min-w-0">
+                          <dt className="font-semibold text-gray-400">Email</dt>
+                          <dd className="mt-0.5 break-words text-gray-700">{user.email || "-"}</dd>
+                        </div>
+                        <div className="min-w-0">
+                          <dt className="font-semibold text-gray-400">No. HP</dt>
+                          <dd className="mt-0.5 break-words text-gray-700">{user.phone || "-"}</dd>
+                        </div>
+                      </dl>
+
+                      <div className="rounded-xl border border-gray-100 bg-white px-4 py-3">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">Topik kegiatan</p>
+                        <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-700">
+                          {application.topic}
                         </p>
-                        <p className="mt-1 whitespace-pre-wrap text-gray-600">{application.topic}</p>
-                        <p className="mt-1 text-xs text-gray-400">Dikirim {formatDate(application.created_at)}</p>
-                      </td>
-                      <td className="px-4 py-4 text-gray-600">
-                        {formatDate(application.start_date)} – {formatDate(application.end_date)}
-                      </td>
-                      <td className="px-4 py-4">
-                        <span className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${
-                          statusBadgeClass(application.status)
-                        }`}>
-                          {application.status}
-                        </span>
-                        {application.review_note && (
-                          <p className="mt-2 max-w-[220px] text-xs text-red-700">
-                            Catatan: {application.review_note}
+                      </div>
+                    </div>
+
+                    <div className="min-w-0 space-y-3">
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="min-w-0 rounded-xl bg-[#F8F9FC] px-4 py-3">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">Periode</p>
+                          <p className="mt-1 break-words text-sm font-semibold text-[#233B6E]">
+                            {formatDate(application.start_date)} – {formatDate(application.end_date)}
                           </p>
+                        </div>
+                        {isMagang && (
+                          <div className="min-w-0 rounded-xl border border-[#F2D675] bg-[#FFFBEA] px-4 py-3 text-xs">
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#8A6D00]">
+                              Hari kerja &amp; tarif
+                            </p>
+                            <p className="mt-1 text-gray-700">
+                              Durasi:{" "}
+                              <span className="font-semibold text-[#233B6E]">
+                                {application.duration_days ?? "-"} hari kerja
+                              </span>
+                            </p>
+                            <p className="mt-0.5 text-gray-700">
+                              Estimasi tarif:{" "}
+                              <span className="font-semibold text-[#233B6E]">
+                                {application.estimated_amount == null
+                                  ? application.duration_days == null ? "-" : "di luar rentang tarif"
+                                  : formatRupiah(application.estimated_amount)}
+                              </span>
+                            </p>
+                          </div>
                         )}
-                      </td>
-                      <td className="px-4 py-4">
-                        <div className="flex flex-col items-start gap-2">
-                          {DOCUMENTS.filter((document) => (
-                            document.key !== "consultation-proof" || application.consultation_proof_available
-                          )).map((document) => {
-                            const key = `${application.id}-${document.key}`;
-                            return (
-                              <button key={document.key} type="button"
-                                disabled={downloading === key}
-                                onClick={() => downloadDocument(application, document)}
-                                className="text-left text-xs font-semibold text-[#233B6E] underline decoration-[#F5C400] underline-offset-2 hover:text-[#415F9D] disabled:opacity-50">
-                                {downloading === key ? "Mengunduh..." : `Unduh ${document.label}`}
-                              </button>
-                            );
-                          })}
-                          {application.reply_letter_available && (
-                            <button type="button"
-                              disabled={downloading === `${application.id}-reply-letter`}
-                              onClick={() => downloadDocument(application, { key: "reply-letter", label: "Surat Balasan" })}
-                              className="text-left text-xs font-bold text-green-700 underline decoration-green-300 underline-offset-2 disabled:opacity-50">
-                              {downloading === `${application.id}-reply-letter` ? "Membuka..." : "Lihat Surat Balasan"}
-                            </button>
-                          )}
+                      </div>
+
+                      {application.review_note && (
+                        <div className={`whitespace-pre-wrap break-words rounded-xl border px-4 py-3 text-xs leading-relaxed ${
+                          isRejected
+                            ? "border-red-100 bg-red-50 text-red-800"
+                            : "border-blue-100 bg-blue-50 text-blue-800"
+                        }`}>
+                          <span className="font-semibold">Catatan petugas:</span>{" "}
+                          {application.review_note}
                         </div>
-                      </td>
-                      <td className="min-w-[240px] px-4 py-4">
-                        <div className="space-y-3">
-                          {application.status === "Menunggu Verifikasi" ? (
-                            application.request_type === "magang" ? (
-                                <div className="space-y-2">
-                                  <Link to={`${isSuperAdmin ? "/superadmin" : "/admin"}/bimtek-magang/pembayaran`}
-                                    className="inline-flex rounded-lg bg-[#233B6E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1a2d56]">
-                                    Kelola e-billing dan pembayaran
-                                  </Link>
-                                  <label className="block text-xs font-semibold text-[#233B6E]">
-                                    Alasan penolakan <span className="font-normal text-gray-500">(wajib diisi jika menolak)</span>
-                                    <textarea value={reviewNotes[application.id] ?? ""}
-                                      onChange={(event) => setReviewNotes((current) => ({
-                                        ...current,
-                                        [application.id]: event.target.value,
-                                      }))}
-                                      maxLength={2000}
-                                      placeholder="Contoh: proposal belum ditandatangani atau dokumen tidak sesuai persyaratan."
-                                      className="mt-1 w-full rounded-lg border border-gray-300 p-2 text-xs font-normal focus:border-[#415F9D] focus:outline-none" />
-                                  </label>
-                                  <button type="button"
-                                    disabled={actioning === `${application.id}-review` || !(reviewNotes[application.id] ?? "").trim()}
-                                    onClick={() => reviewApplication(application, false)}
-                                    className="rounded-lg bg-[#F5C400] px-3 py-2 text-xs font-semibold text-[#233B6E] hover:bg-[#e0b300] disabled:cursor-not-allowed disabled:opacity-50">
-                                    Tidak Terverifikasi
-                                  </button>
-                                </div>
-                              ) : (
-                                <div className="space-y-2">
-                                  <label className="block text-xs font-semibold text-[#233B6E]">
-                                    Alasan penolakan <span className="font-normal text-gray-500">(wajib diisi jika menolak)</span>
-                                    <textarea value={reviewNotes[application.id] ?? ""}
-                                      onChange={(event) => setReviewNotes((current) => ({
-                                        ...current,
-                                        [application.id]: event.target.value,
-                                      }))}
-                                      maxLength={2000}
-                                      placeholder="Contoh: proposal belum ditandatangani atau dokumen tidak sesuai persyaratan."
-                                      className="mt-1 w-full rounded-lg border border-gray-300 p-2 text-xs font-normal focus:border-[#415F9D] focus:outline-none" />
-                                  </label>
-                                  <label className="block text-xs font-semibold text-[#233B6E]">
-                                    Surat balasan PDF (wajib saat verifikasi)
-                                    <input type="file" accept=".pdf,application/pdf"
-                                      onChange={(event) => setReplyFiles((current) => ({
-                                        ...current,
-                                        [application.id]: event.target.files?.[0] ?? null,
-                                      }))}
-                                      className="mt-1 block w-full text-xs font-normal text-gray-600 file:mr-2 file:rounded-md file:border-0 file:bg-[#EEF0F8] file:px-2 file:py-1.5 file:font-semibold file:text-[#233B6E]" />
-                                  </label>
-                                  <div className="flex flex-wrap gap-2">
-                                    <button type="button"
-                                      disabled={actioning === `${application.id}-review`}
-                                      onClick={() => reviewApplication(application, true)}
-                                      className="rounded-lg bg-[#233B6E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1a2d56] disabled:opacity-50">
-                                      Verifikasi
-                                    </button>
-                                    <button type="button"
-                                      disabled={actioning === `${application.id}-review` || !(reviewNotes[application.id] ?? "").trim()}
-                                      onClick={() => reviewApplication(application, false)}
-                                      className="rounded-lg bg-[#F5C400] px-3 py-2 text-xs font-semibold text-[#233B6E] hover:bg-[#e0b300] disabled:cursor-not-allowed disabled:opacity-50">
-                                      Tidak Terverifikasi
-                                    </button>
-                                  </div>
-                                </div>
-                              )
-                          ) : application.status === "Berkas Terverifikasi" ? (
-                            <div className="space-y-2">
-                              <label className="block text-xs font-semibold text-[#233B6E]">
-                                Surat balasan PDF
-                                <input type="file" accept=".pdf,application/pdf"
-                                  onChange={(event) => setReplyFiles((current) => ({
-                                    ...current,
-                                    [application.id]: event.target.files?.[0] ?? null,
-                                  }))}
-                                  className="mt-1 block w-full text-xs font-normal text-gray-600 file:mr-2 file:rounded-md file:border-0 file:bg-[#EEF0F8] file:px-2 file:py-1.5 file:font-semibold file:text-[#233B6E]" />
-                              </label>
-                              <button type="button" disabled={actioning === `${application.id}-reply`}
-                                onClick={() => sendReplyLetter(application)}
-                                className="rounded-lg bg-[#233B6E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1a2d56] disabled:opacity-50">
-                                {actioning === `${application.id}-reply` ? "Mengirim..." : "Kirim Surat Balasan"}
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-xs text-gray-400">Tidak ada tindakan tersedia.</span>
-                          )}
-                          <button
-                            type="button"
-                            disabled={bulkRunning || actioning === `${application.id}-delete`}
-                            onClick={() => deleteApplication(application)}
-                            aria-label={`Hapus pengajuan ${application.user_info?.fullname ?? `#${application.id}`}`}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-600 transition-colors hover:border-red-300 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
-                              strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
-                              <path d="M3 6h18" />
-                              <path d="M8 6V4h8v2" />
-                              <path d="m19 6-1 14H6L5 6" />
-                              <path d="M10 11v5M14 11v5" />
-                            </svg>
-                            {actioning === `${application.id}-delete` ? "Menghapus..." : "Hapus"}
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">Dokumen persyaratan</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {DOCUMENTS.filter((document) => (
+                        document.key !== "consultation-proof" || application.consultation_proof_available
+                      )).map((document) => {
+                        const key = `${application.id}-${document.key}`;
+                        return (
+                          <button key={document.key} type="button"
+                            disabled={downloading === key}
+                            onClick={() => downloadDocument(application, document)}
+                            className="inline-flex max-w-full items-center rounded-lg border border-[#D9E1F2] bg-[#EEF0F8] px-3 py-1.5 text-left text-xs font-semibold text-[#233B6E] transition-colors hover:border-[#233B6E] hover:bg-white disabled:opacity-50">
+                            <span className="break-words">
+                              {downloading === key ? "Mengunduh..." : `Unduh ${document.label}`}
+                            </span>
                           </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+                        );
+                      })}
+                      {application.reply_letter_available && (
+                        <button type="button"
+                          disabled={downloading === `${application.id}-reply-letter`}
+                          onClick={() => downloadDocument(application, { key: "reply-letter", label: "Surat Balasan" })}
+                          className="inline-flex max-w-full items-center rounded-lg border border-green-200 bg-green-50 px-3 py-1.5 text-left text-xs font-bold text-green-700 transition-colors hover:border-green-400 hover:bg-white disabled:opacity-50">
+                          <span className="break-words">
+                            {downloading === `${application.id}-reply-letter` ? "Membuka..." : "Lihat Surat Balasan"}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-3 border-t border-gray-100 bg-[#FBFCFE] px-5 py-4">
+                  {isPendingReview(application) ? (
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button"
+                        onClick={() => openReviewDialog(application, "verify")}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-green-700">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"
+                          strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+                          <path d="m5 12 5 5L20 7" />
+                        </svg>
+                        Verifikasi
+                      </button>
+                      <button type="button"
+                        onClick={() => openReviewDialog(application, "reject")}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-600 transition-colors hover:border-red-300 hover:bg-red-50">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                          strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+                          <path d="M18 6 6 18M6 6l12 12" />
+                        </svg>
+                        Tidak Terverifikasi
+                      </button>
+                    </div>
+                  ) : application.status === "Berkas Terverifikasi" && application.request_type !== "magang" ? (
+                    <div className="space-y-3">
+                      <label className="block text-xs font-semibold text-[#233B6E]">
+                        Surat balasan PDF
+                        <input type="file" accept=".pdf,application/pdf"
+                          onChange={(event) => setReplyFiles((current) => ({
+                            ...current,
+                            [application.id]: event.target.files?.[0] ?? null,
+                          }))}
+                          className="mt-1 block w-full text-xs font-normal text-gray-600 file:mr-2 file:rounded-md file:border-0 file:bg-[#EEF0F8] file:px-2 file:py-1.5 file:font-semibold file:text-[#233B6E]" />
+                      </label>
+                      <button type="button" disabled={actioning === `${application.id}-reply`}
+                        onClick={() => sendReplyLetter(application)}
+                        className="rounded-lg bg-[#233B6E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1a2d56] disabled:opacity-50">
+                        {actioning === `${application.id}-reply` ? "Mengirim..." : "Kirim Surat Balasan"}
+                      </button>
+                    </div>
+                  ) : application.status === "Berkas Terverifikasi" ? (
+                    <p className="text-xs text-gray-500">Keterangan verifikasi telah disampaikan kepada pemohon.</p>
+                  ) : (
+                    <p className="text-xs text-gray-400">Tidak ada tindakan tersedia.</p>
+                  )}
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={bulkRunning || actioning === `${application.id}-delete`}
+                      onClick={() => deleteApplication(application)}
+                      aria-label={`Hapus pengajuan ${application.user_info?.fullname ?? `#${applicationNumber(application)}`}`}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-600 transition-colors hover:border-red-300 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+                        strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+                        <path d="M3 6h18" />
+                        <path d="M8 6V4h8v2" />
+                        <path d="m19 6-1 14H6L5 6" />
+                        <path d="M10 11v5M14 11v5" />
+                      </svg>
+                      {actioning === `${application.id}-delete` ? "Menghapus..." : "Hapus"}
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
       <button type="button" onClick={() => { setLoading(true); loadApplications(); }} disabled={loading}
         className="rounded-lg border border-[#233B6E] px-4 py-2 text-sm font-semibold text-[#233B6E] hover:bg-[#EEF0F8] disabled:opacity-50">
         Muat ulang
@@ -821,9 +998,7 @@ export default function BimtekMagangApplications() {
             </div>
             <div className="px-6 py-5">
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-800">
-                Pengajuan #{deletionTarget.id} akan dihapus permanen dari sistem, termasuk semua dokumen yang diunggah dan data pembayarannya. Data yang sudah dihapus tidak bisa dikembalikan.
-                {" "}Jika pembayaran sudah dilakukan, dana tetap tercatat pada kanal pembayaran resmi dan tidak otomatis dikembalikan.
-                {deletionTarget.billing?.payment_status === "paid" && " Catatan: pembayaran untuk pengajuan ini sudah lunas."}
+                Pengajuan #{applicationNumber(deletionTarget)} akan dihapus permanen dari sistem, termasuk semua dokumen yang diunggah. Data yang sudah dihapus tidak bisa dikembalikan.
               </div>
               <ActionAlert type="error" message={deletionError} />
               <form className="mt-5 space-y-4" onSubmit={confirmDeleteApplication}>
@@ -893,8 +1068,7 @@ export default function BimtekMagangApplications() {
             <form id="bulk-delete-form" onSubmit={confirmBulkDelete}
               className="flex-1 overflow-y-auto px-6 py-5">
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-800">
-                Pengajuan yang dipilih akan dihapus permanen dari sistem, termasuk semua dokumen yang diunggah dan data pembayarannya. Data yang sudah dihapus tidak bisa dikembalikan.
-                {" "}Jika ada pembayaran yang sudah dilakukan, dana tetap tercatat pada kanal pembayaran resmi dan tidak otomatis dikembalikan. Setiap penghapusan tercatat pada riwayat aktivitas admin.
+                Pengajuan yang dipilih akan dihapus permanen dari sistem, termasuk semua dokumen yang diunggah. Data yang sudah dihapus tidak bisa dikembalikan. Setiap penghapusan tercatat pada riwayat aktivitas admin.
               </div>
 
               {bulkError && (
@@ -907,7 +1081,7 @@ export default function BimtekMagangApplications() {
                 <ul className="mt-3 max-h-28 space-y-1 overflow-y-auto rounded-lg border border-red-100 bg-white px-3 py-2 text-xs text-red-700">
                   {bulkFailures.map((failure) => (
                     <li key={failure.id}>
-                      <span className="font-semibold">{failure.name}</span> (#{failure.id}): {failure.message}
+                      <span className="font-semibold">{failure.name}</span> (#{failure.number ?? failure.id}): {failure.message}
                     </li>
                   ))}
                 </ul>
@@ -944,7 +1118,7 @@ export default function BimtekMagangApplications() {
                         <span className="min-w-0 flex-1">
                           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <span className="text-sm font-semibold text-gray-800">
-                              {user.fullname ?? `Pengajuan #${application.id}`}
+                              {user.fullname ?? `Pengajuan #${applicationNumber(application)}`}
                             </span>
                             <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusBadgeClass(application.status)}`}>
                               {application.status}
@@ -955,7 +1129,7 @@ export default function BimtekMagangApplications() {
                             {user.institution ? ` · ${user.institution}` : ""}
                           </span>
                           <span className="mt-0.5 block text-xs text-gray-400">
-                            #{application.id} · Dikirim {formatDate(application.created_at)}
+                            #{applicationNumber(application)} · Dikirim {formatDate(application.created_at)}
                             {application.start_date || application.end_date
                               ? ` · ${formatDate(application.start_date)} – ${formatDate(application.end_date)}`
                               : ""}
@@ -1020,6 +1194,177 @@ export default function BimtekMagangApplications() {
                 {bulkRunning
                   ? "Menghapus..."
                   : `Hapus ${bulkSelected.size} pengajuan`}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+      {reviewDialog && reviewTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeReviewDialog();
+          }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="review-dialog-title"
+            aria-describedby="review-dialog-description"
+            className="flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className={`border-b px-6 py-5 ${
+              isVerifyDialog
+                ? "border-green-100 bg-gradient-to-r from-green-50 via-white to-emerald-50"
+                : "border-red-100 bg-gradient-to-r from-red-50 via-white to-rose-50"
+            }`}>
+              <div className="flex items-start gap-3">
+                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+                  isVerifyDialog
+                    ? "bg-green-100 text-green-700"
+                    : "bg-red-100 text-red-600"
+                }`}>
+                  {isVerifyDialog ? (
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"
+                      strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5" aria-hidden="true">
+                      <path d="m5 12 5 5L20 7" />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"
+                      strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5" aria-hidden="true">
+                      <path d="M18 6 6 18M6 6l12 12" />
+                    </svg>
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <h2 id="review-dialog-title" className={`text-base font-bold ${
+                    isVerifyDialog ? "text-green-800" : "text-red-800"
+                  }`}>
+                    {isVerifyDialog ? "Verifikasi pengajuan ini?" : "Tandai pengajuan tidak terverifikasi?"}
+                  </h2>
+                  <p id="review-dialog-description" className={`mt-1 text-sm ${
+                    isVerifyDialog ? "text-green-700" : "text-red-700"
+                  }`}>
+                    {isVerifyDialog
+                      ? "Pastikan seluruh dokumen persyaratan sudah sesuai sebelum memverifikasi."
+                      : "Pengajuan akan ditandai tidak terverifikasi dan pemohon diminta mengajukan ulang."}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+              <div className="rounded-xl border border-gray-200 bg-[#F8F9FC] px-4 py-3 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex rounded-md bg-white px-2 py-0.5 text-[11px] font-bold text-[#233B6E] ring-1 ring-black/5">
+                    #{applicationNumber(reviewTarget)}
+                  </span>
+                  <span className="break-words text-sm font-bold text-[#233B6E]">
+                    {reviewTarget.user_info?.fullname || "Customer"}
+                  </span>
+                  <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                    reviewTarget.request_type === "magang"
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-blue-100 text-blue-800"
+                  }`}>
+                    {reviewTarget.request_type === "magang" ? "Magang / Penelitian" : "Bimbingan Teknis"}
+                  </span>
+                </div>
+                {reviewTarget.user_info?.institution && (
+                  <p className="mt-1 break-words text-gray-500">{reviewTarget.user_info.institution}</p>
+                )}
+                <p className="mt-2 whitespace-pre-wrap break-words leading-relaxed text-gray-700">
+                  <span className="font-semibold text-gray-500">Topik:</span> {reviewTarget.topic}
+                </p>
+                {(reviewTarget.start_date || reviewTarget.end_date) && (
+                  <p className="mt-1 text-gray-600">
+                    <span className="font-semibold text-gray-500">Periode:</span>{" "}
+                    {formatDate(reviewTarget.start_date)} – {formatDate(reviewTarget.end_date)}
+                  </p>
+                )}
+                {reviewTarget.request_type === "magang" && (
+                  <p className="mt-1 text-gray-600">
+                    <span className="font-semibold text-gray-500">Hari kerja &amp; tarif:</span>{" "}
+                    {reviewTarget.duration_days ?? "-"} hari kerja
+                    {" · "}
+                    {reviewTarget.estimated_amount == null
+                      ? reviewTarget.duration_days == null ? "-" : "di luar rentang tarif"
+                      : formatRupiah(reviewTarget.estimated_amount)}
+                  </p>
+                )}
+              </div>
+
+              {isVerifyDialog && reviewTarget.request_type === "magang" && (
+                <label className="block text-sm font-semibold text-[#233B6E]">
+                  Keterangan verifikasi
+                  <textarea value={verifyNoteValue}
+                    onChange={(event) => setVerificationNotes((current) => ({
+                      ...current,
+                      [reviewTarget.id]: event.target.value,
+                    }))}
+                    maxLength={2000} rows={3} autoFocus
+                    className="mt-1 w-full rounded-lg border border-gray-300 p-3 text-sm font-normal focus:border-green-500 focus:outline-none focus:ring-2 focus:ring-green-500/20" />
+                  <span className="mt-1 block text-xs font-normal text-gray-500">
+                    Keterangan ini akan dikirim ke pemohon.
+                  </span>
+                </label>
+              )}
+
+              {isVerifyDialog && reviewTarget.request_type !== "magang" && (
+                <label className="block text-sm font-semibold text-[#233B6E]">
+                  Surat balasan PDF <span className="font-normal text-red-600">(wajib)</span>
+                  <input type="file" accept=".pdf,application/pdf"
+                    onChange={(event) => setReplyFiles((current) => ({
+                      ...current,
+                      [reviewTarget.id]: event.target.files?.[0] ?? null,
+                    }))}
+                    className="mt-1 block w-full text-xs font-normal text-gray-600 file:mr-2 file:rounded-md file:border-0 file:bg-[#EEF0F8] file:px-3 file:py-2 file:font-semibold file:text-[#233B6E]" />
+                  <span className="mt-1 block text-xs font-normal text-gray-500">
+                    Format PDF, ukuran maksimal 10 MB.
+                    {reviewReplyFile ? ` Dipilih: ${reviewReplyFile.name}` : ""}
+                  </span>
+                </label>
+              )}
+
+              {!isVerifyDialog && (
+                <label className="block text-sm font-semibold text-[#233B6E]">
+                  Alasan tidak terverifikasi <span className="font-normal text-red-600">(wajib)</span>
+                  <textarea value={reviewNoteValue}
+                    onChange={(event) => setReviewNotes((current) => ({
+                      ...current,
+                      [reviewTarget.id]: event.target.value,
+                    }))}
+                    maxLength={2000} rows={3} autoFocus
+                    placeholder="Contoh: proposal belum ditandatangani atau dokumen tidak sesuai persyaratan."
+                    className="mt-1 w-full rounded-lg border border-gray-300 p-3 text-sm font-normal focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-500/20" />
+                  <span className="mt-1 block text-xs font-normal text-gray-500">
+                    Alasan ini akan disampaikan kepada pemohon.
+                  </span>
+                </label>
+              )}
+
+              {reviewDialogError && (
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                  {reviewDialogError}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-3 border-t border-gray-100 bg-gray-50 px-6 py-4">
+              <button type="button" disabled={isReviewSubmitting} onClick={closeReviewDialog}
+                className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50">
+                Batal
+              </button>
+              <button type="button" disabled={isReviewSubmitting || !canConfirmReview}
+                onClick={confirmReviewDialog}
+                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 ${
+                  isVerifyDialog
+                    ? "bg-green-600 hover:bg-green-700"
+                    : "bg-red-700 hover:bg-red-800"
+                }`}>
+                {isReviewSubmitting && (
+                  <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                  </svg>
+                )}
+                {isReviewSubmitting
+                  ? "Menyimpan..."
+                  : isVerifyDialog ? "Konfirmasi verifikasi" : "Konfirmasi tidak terverifikasi"}
               </button>
             </div>
           </section>

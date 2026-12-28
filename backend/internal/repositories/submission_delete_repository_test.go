@@ -255,3 +255,15 @@ func createSubmissionDeleteRecord(t *testing.T, testDB *gorm.DB, userID uint, st
 	}
 	return submission
 }
+
+func createSubmissionDeleteSuperAdmin(t *testing.T, testDB *gorm.DB) models.User {
+	t.Helper()
+	superadmin := models.User{
+		FullName: "Superadmin", Email: "superadmin-delete@example.test",
+		Phone: "0800000004", PasswordHash: "hash", Role: "superadmin", IsActive: true,
+	}
+	if err := testDB.Create(&superadmin).Error; err != nil {
+		t.Fatal(err)
+	}
+	return superadmin
+}

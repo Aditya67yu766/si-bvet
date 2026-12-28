@@ -4,13 +4,9 @@ import { deleteVerifiedSubmission } from "../../services/adminServices";
 
 const DELETABLE_STATUSES = new Set([
   "approved",
-  "awaiting_payment",
-  "waiting_payment",
-  "menunggu_pembayaran",
   "in_process",
   "processed",
   "diproses",
-  "payment_rejected",
   "done",
   "completed",
   "selesai",
@@ -131,8 +127,8 @@ export default function VerifiedSubmissionDeleteAction({ submission, onDeleted }
 
             <form onSubmit={handleSubmit} className="space-y-4 px-6 py-5">
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-800">
-                Data sampel, jenis uji, LHU, lampiran, serta tagihan yang belum lunas dan berkasnya akan ikut dihapus.
-                Pengajuan dengan pembayaran tercatat lunas akan ditolak oleh sistem. Tindakan ini dicatat di log aktivitas.
+                Data sampel, jenis uji, LHU, lampiran, dan berkas terkait akan ikut dihapus.
+                Tindakan ini dicatat di log aktivitas.
               </div>
 
               {error && (

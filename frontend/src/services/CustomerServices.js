@@ -18,12 +18,6 @@ export const getBimtekMagangDurationEstimate = (startDate, endDate) => {
 export const getMyBimtekMagangReplyLetter = (id) =>
   apiFetch(`/customer/bimtek-magang/${id}/reply-letter`);
 
-export const uploadBimtekMagangPaymentProof = (id, formData) =>
-  apiFetch(`/customer/bimtek-magang/${id}/payment-proof`, {
-    method: "POST",
-    body: formData,
-  });
-
 export const createBimtekMagangApplication = (formData) =>
   apiFetch("/customer/bimtek-magang", {
     method: "POST",
@@ -37,16 +31,6 @@ export const getNotifications = () =>
 // Test Services (katalog)
 export const getTestServices = () =>
   apiFetch("/customer/test-services");
-
-// Billing 
-export const getBilling = (submissionId) =>
-  apiFetch(`/customer/billings/${submissionId}`);
-
-export const uploadPaymentProof = (submissionId, formData) =>
-  apiFetch(`/customer/billings/${submissionId}/proof`, {
-    method: "POST",
-    body: formData,
-  });
 
 // LHU 
 export const getLHU = (submissionId) =>

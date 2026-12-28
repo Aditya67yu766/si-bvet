@@ -14,5 +14,6 @@ type FeedbackRequest struct {
 	LastEducation string                  `json:"last_education" binding:"required"`
 	Occupation    string                  `json:"occupation" binding:"required"`
 	TypeService   string                  `json:"type_service" binding:"required"`
+	SubmissionID  *uint                   `json:"submission_id,omitempty"`
 	Answers       []FeedbackAnswerRequest `json:"answers" binding:"required,min=1"`
 }

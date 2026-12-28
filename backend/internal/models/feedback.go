@@ -10,6 +10,7 @@ type Feedback struct {
 	LastEducation string	 `json:"last_education" gorm:"column:last_education"`
 	Occupation string	 `json:"occupation" gorm:"column:occupation"`
 	TypeService string `json:"type_service" gorm:"column:type_service;not null"`
+	SubmissionID *uint `json:"submission_id,omitempty" gorm:"column:submission_id;index:idx_feedback_submission_id"`
 	CreatedAt time.Time `json:"created_at" gorm:"column:created_at;autoCreateTime"`
 
 	Answers       []FeedbackAnswer `gorm:"foreignKey:FeedbackID"`

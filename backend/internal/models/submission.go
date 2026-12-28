@@ -30,7 +30,8 @@ type Submission struct {
 	User    User         `json:"user_info" gorm:"foreignKey:UserID;references:ID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT"`
 	Samples []Sample     `json:"samples" gorm:"foreignKey:SubmissionID;references:ID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`
 	Billing *Billing     `json:"billing" gorm:"foreignKey:SubmissionID;references:ID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`
-	LHU     *LhuDocument `json:"lhu_document" gorm:"foreignKey:SubmissionID;references:ID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`
+	LHU      *LhuDocument `json:"lhu_document" gorm:"foreignKey:SubmissionID;references:ID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`
+	Feedback *Feedback    `json:"-" gorm:"foreignKey:SubmissionID;references:ID"`
 }
 
 func (Submission) TableName() string {

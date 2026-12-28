@@ -65,7 +65,6 @@ func NewRouter() *gin.Engine {
 		UserHandler:         handlers.NewUserHandlerWithDefault(),
 		LHUHandler:          handlers.NewLHUHandlerWithStorage(uploadStorage),
 		TestServiceHandler:  handlers.NewTestServiceHandlerWithDefault(),
-		BillingHandler:      handlers.NewBillingHandlerWithStorage(uploadStorage),
 		ActivityLogHandler:  handlers.NewActivityLogHandler(services.NewActivityLogService()),
 		BimtekMagangHandler: handlers.NewBimtekMagangHandler(uploadStorage),
 	})

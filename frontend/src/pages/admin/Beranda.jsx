@@ -4,7 +4,6 @@ import { getAdminSubmissions, getUnverifiedCustomers, getAllComplaints, getAllFe
 const CARD_CONFIG = [
   { label: "Total Pengajuan Masuk", key: "total",                color: "#F5C400" },
   { label: "Menunggu Verifikasi",   key: "pending_verification", color: "#F5C400" },
-  { label: "Menunggu Pembayaran",   key: "waiting_payment",      color: "#22C55E" },
   { label: "Sedang Pengujian",      key: "in_process",           color: "#EF4444" },
   { label: "Selesai Pengujian",     key: "completed",            color: "#3B82F6" },
 ];
@@ -288,12 +287,11 @@ export default function AdminBeranda() {
 ​
   const stats = useMemo(() => {
     const subs = submissions.filter((s) => matcher(getDate(s)));
-    const counts = { total: subs.length, pending_verification: 0, waiting_payment: 0, in_process: 0, completed: 0 };
+    const counts = { total: subs.length, pending_verification: 0, in_process: 0, completed: 0 };
     subs.forEach((s) => {
       const st = (s.process_status ?? "").toLowerCase();
       if (st === "pending_verification") counts.pending_verification++;
-      else if (["awaiting_payment", "menunggu_pembayaran", "awaiting_verification", "menunggu_verifikasi_pembayaran"].includes(st)) counts.waiting_payment++;
-      else if (["processed", "diproses"].includes(st)) counts.in_process++;
+      else if (["approved", "processed", "diproses", "in_process"].includes(st)) counts.in_process++;
       else if (["done", "selesai", "completed"].includes(st)) counts.completed++;
     });
     return counts;
@@ -351,7 +349,7 @@ export default function AdminBeranda() {
 ​
       {/* Pengajuan */}
       <SectionCard title="Pengajuan Masuk">
-        <div className="grid grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {CARD_CONFIG.map((c) => (
             <StatCard key={c.key} label={c.label} value={stats[c.key] ?? 0}
               total={stats.total || 1} color={c.color} loading={loading} size={46} dense />
@@ -359,6 +357,10 @@ export default function AdminBeranda() {
         </div>
       </SectionCard>
 ​
+      <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+        <strong>Keterangan:</strong> Dokumen sudah lengkap, silakan kirim sampel untuk proses pengujian.
+      </div>
+
       {/* Kiri: Pengaduan (atas) + Akun (bawah) bertumpuk | Kanan: Penilaian memanjang */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
         <div className="flex flex-col gap-4 lg:col-span-2">

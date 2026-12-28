@@ -69,22 +69,18 @@ Tujuan: acuan sementara komunikasi frontend-backend.
 
 Customer yang sudah login mengirim `POST /api/customer/bimtek-magang` sebagai `multipart/form-data`. Field `identity_document`, `request_letter`, `proposal_document`, dan `consultation_proof` wajib diisi; bukti konsultasi menerima PDF/JPG/JPEG/PNG. Setiap dokumen maksimal 10 MB dan ukuran total request maksimal 42 MB. Bukti konsultasi tersedia bagi admin/superadmin melalui `GET /api/admin/bimtek-magang/:id/documents/consultation-proof`.
 
-## Pembayaran Magang / Penelitian
+## Verifikasi Pengajuan Magang / Penelitian
 
-Alur pembayaran ini menggunakan tabel `BimtekMagangBillings` terpisah dari billing pengujian sampel. Saat backend dijalankan, migrasi menghapus kolom rekening lama (`bank_name`, `account_name`, `account_number`) hanya dari tabel ini; tabel billing pengujian sampel tidak diubah. Tarif dihitung backend berdasarkan jumlah hari kalender (termasuk tanggal mulai dan selesai):
+Pengajuan magang mengumpulkan dan memverifikasi dokumen persyaratan. SI-BVET tidak menerbitkan e-billing atau meminta unggahan bukti pembayaran untuk pengajuan magang. Tarif tetap ditampilkan sebagai informasi dan dihitung dari hari kerja (Senin–Jumat, di luar hari libur nasional/cuti bersama):
 
-- 1–7 hari: Rp200.000
-- 8–14 hari: Rp300.000
-- 15–30 hari: Rp500.000
-- 31–90 hari: Rp1.000.000
+- 1–7 hari kerja: Rp200.000
+- 8–14 hari kerja: Rp300.000
+- 15–30 hari kerja: Rp500.000
+- 31–90 hari kerja: Rp1.000.000
 
-1. Customer mengirim permohonan magang dengan tanggal mulai dan selesai.
-2. Admin memverifikasi dokumen, memasukkan kode e-billing yang diperoleh dari kanal pembayaran resmi, dan membuat tagihan: `POST /api/admin/bimtek-magang/:id/billing` dengan JSON `{"ebilling_code":"..."}`. Nominal tagihan tetap dihitung backend dari durasi; jangan mengisi nominal dari browser.
-3. Customer mengambil status/tagihan melalui `GET /api/customer/bimtek-magang/my`, membayar menggunakan kode e-billing pada kanal pembayaran resmi, kemudian mengunggah bukti PDF/JPG/PNG (maksimal 5 MB) melalui `POST /api/customer/bimtek-magang/:id/payment-proof` dengan field `proof`.
-4. Admin mengambil bukti melalui endpoint admin terautentikasi `GET /api/admin/bimtek-magang/:id/payment-proof` (respons berupa file), lalu memverifikasi lewat `PATCH /api/admin/bimtek-magang/:id/payment/verify` atau menolak lewat `PATCH /api/admin/bimtek-magang/:id/payment/reject`. Path `bimtek-magang-payment-proofs` diblokir pada URL statis `/uploads`; storage pengujian sampel `billing-proofs` tetap menggunakan alur lama.
-5. Setelah pembayaran diverifikasi, admin mengirim surat balasan melalui alur yang sudah ada. BIMTEK tidak dikenakan alur pembayaran ini.
+Customer dapat menghitung estimasi melalui `GET /api/customer/bimtek-magang/working-days?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`. Daftar pengajuan customer dan admin/superadmin juga menyertakan `duration_days` dan `estimated_amount` pada pengajuan magang. Setiap pengajuan memiliki `application_no` (nomor pengajuan yang ditampilkan sebagai `#nomor`); nomor terkecil yang tersedia dipakai kembali saat pengajuan dihapus, sehingga jika semua pengajuan dihapus nomor berikutnya kembali mulai dari 1. Admin/petugas dan superadmin memverifikasi dokumen melalui `PATCH /api/admin/bimtek-magang/:id/review`; catatan verifikasi yang diisi admin disimpan dan ditampilkan kepada pemohon. Alur tagihan pengujian sampel tidak berubah.
 
-Di UI, penerbitan kode dan verifikasi bukti tersedia di halaman Pembayaran Magang untuk admin/petugas (`/admin/bimtek-magang/pembayaran`) dan superadmin (`/superadmin/bimtek-magang/pembayaran`).
+Tabel dan berkas billing magang lama dipertahankan untuk mendukung migrasi serta pembersihan/audit data historis, bukan untuk menerbitkan tagihan baru.
 
 ### Penghapusan pengajuan BIMTEK/Magang oleh admin
 

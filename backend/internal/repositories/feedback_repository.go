@@ -47,6 +47,20 @@ func GetFeedbackByID(id uint) (*models.Feedback, error) {
 	return &feedback, err
 }
 
+func FeedbackExistsBySubmissionID(submissionID uint) (bool, error) {
+	var count int64
+	err := db.DB.Model(&models.Feedback{}).
+		Where("submission_id = ?", submissionID).
+		Count(&count).Error
+	return count > 0, err
+}
+
+func GetFeedbackBySubmissionID(submissionID uint) (*models.Feedback, error) {
+	var feedback models.Feedback
+	err := db.DB.Where("submission_id = ?", submissionID).Order("id desc").First(&feedback).Error
+	return &feedback, err
+}
+
 func GetFeedbackQuestionsByIDs(ids []uint) ([]models.FeedbackQuestion, error) {
 	var questions []models.FeedbackQuestion
 	if len(ids) == 0 {

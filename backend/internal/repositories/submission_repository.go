@@ -202,7 +202,6 @@ func GetSubmissionByIDWithRelations(id uint) (models.Submission, error) {
 		Preload("User").
 		Preload("User.Customer").
 		Preload("Samples.TestRequests.TestService").
-		Preload("Billing").
 		Preload("LHU").
 		First(&submission, id).Error
 
@@ -217,6 +216,8 @@ func GetSubmissionByIDForUser(id uint, userID uint) (models.Submission, error) {
 		Preload("User").
 		Preload("User.Customer").
 		Preload("Samples.TestRequests.TestService").
+		Preload("Feedback").
+		Preload("LHU").
 		First(&submission).Error
 
 	return submission, err
@@ -236,7 +237,6 @@ func GetSubmissionTracking(id uint) (models.Submission, error) {
 	var submission models.Submission
 
 	err := db.DB.
-		Preload("Billing").
 		Preload("LHU").
 		First(&submission, id).Error
 
@@ -249,8 +249,7 @@ func GetSubmissionsForExport(ids []uint, exportAll bool) ([]models.Submission, e
 	query := db.DB.
 		Preload("User").
 		Preload("User.Customer").
-		Preload("Samples.TestRequests.TestService").
-		Preload("Billing")
+		Preload("Samples.TestRequests.TestService")
 
 	if !exportAll {
 		query = query.Where("id IN ?", ids)

@@ -14,18 +14,14 @@ import (
 )
 
 var (
-	ErrSubmissionNotVerified          = errors.New("submission has not been verified")
-	ErrSubmissionHasPaidBilling       = errors.New("submission has a paid billing")
-	ErrSubmissionPaymentNotVerified   = errors.New("submission payment has not been verified")
-	ErrSubmissionFilesShared          = errors.New("submission files are referenced by other records")
-	ErrSubmissionDeleteActorDenied    = errors.New("actor is not authorized to delete submissions")
-	ErrSubmissionDeleteSuperAdminOnly = errors.New("only superadmin can delete paid submissions")
+	ErrSubmissionNotVerified       = errors.New("submission has not been verified")
+	ErrSubmissionHasPaidBilling    = errors.New("submission has a paid billing")
+	ErrSubmissionFilesShared       = errors.New("submission files are referenced by other records")
+	ErrSubmissionDeleteActorDenied = errors.New("actor is not authorized to delete submissions")
 )
 
 type submissionDeletePolicy struct {
 	allowedRoles map[string]struct{}
-	requirePaid  bool
-	allowPaid    bool
 	auditLabel   string
 }
 
@@ -37,26 +33,7 @@ func DeleteVerifiedSubmissionWithAudit(
 		id, actorID, actorRole, reason, ipAddress, method, endpoint,
 		submissionDeletePolicy{
 			allowedRoles: map[string]struct{}{"admin": {}, "superadmin": {}},
-			allowPaid:    false,
 			auditLabel:   "Penghapusan permanen pengajuan sampel",
-		},
-	)
-}
-
-// DeletePaidSubmissionWithAudit menghapus pengajuan sampel yang pembayarannya
-// sudah terverifikasi. Kebijakan ini hanya berlaku untuk superadmin dan tetap
-// mencatat jejak audit lengkap sebelum data keuangan dihapus.
-func DeletePaidSubmissionWithAudit(
-	id, actorID uint,
-	actorRole, reason, ipAddress, method, endpoint string,
-) ([]string, error) {
-	return deleteSubmissionWithAudit(
-		id, actorID, actorRole, reason, ipAddress, method, endpoint,
-		submissionDeletePolicy{
-			allowedRoles: map[string]struct{}{"superadmin": {}},
-			requirePaid:  true,
-			allowPaid:    true,
-			auditLabel:   "Penghapusan permanen pengajuan sampel dengan pembayaran terverifikasi",
 		},
 	)
 }
@@ -84,9 +61,6 @@ func deleteSubmissionWithAudit(
 			return ErrSubmissionDeleteActorDenied
 		}
 		if _, allowed := policy.allowedRoles[strings.TrimSpace(actorRole)]; !allowed {
-			if policy.requirePaid {
-				return ErrSubmissionDeleteSuperAdminOnly
-			}
 			return ErrSubmissionDeleteActorDenied
 		}
 
@@ -96,10 +70,7 @@ func deleteSubmissionWithAudit(
 			return billingErr
 		}
 		billingPaid := billingErr == nil && strings.EqualFold(strings.TrimSpace(billing.PaymentStatus), "paid")
-		if policy.requirePaid && !billingPaid {
-			return ErrSubmissionPaymentNotVerified
-		}
-		if !policy.allowPaid && billingPaid {
+		if billingPaid {
 			return ErrSubmissionHasPaidBilling
 		}
 
@@ -127,6 +98,13 @@ func deleteSubmissionWithAudit(
 		}
 		if lhuErr == nil {
 			if err := tx.Delete(&lhu).Error; err != nil {
+				return err
+			}
+		}
+		if tx.Migrator().HasTable(&models.Feedback{}) {
+			if err := tx.Model(&models.Feedback{}).
+				Where("submission_id = ?", id).
+				Update("submission_id", nil).Error; err != nil {
 				return err
 			}
 		}

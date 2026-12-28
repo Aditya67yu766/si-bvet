@@ -41,30 +41,6 @@ export const exportSubmissions = (payload) =>
     body: JSON.stringify(payload),
   });
 ​
-// Billing 
-export const createBilling = (submissionId, data) =>
-  apiFetch(`/admin/billings/${submissionId}`, {
-    method:  "POST",
-    headers: { "Content-Type": "application/json" },
-    body:    JSON.stringify(data),
-  });
-​
-export const getBilling = (submissionId) =>
-  apiFetch(`/admin/billings/${submissionId}`);
-​
-export const updateBilling = (submissionId, data) =>
-  apiFetch(`/admin/billings/${submissionId}`, {
-    method:  "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body:    JSON.stringify(data),
-  });
-​
-export const verifyPayment = (submissionId) =>
-  apiFetch(`/admin/billings/${submissionId}/verify`, { method: "PATCH" });
-​
-export const rejectPayment = (submissionId) =>
-  apiFetch(`/admin/billings/${submissionId}/reject`, { method: "PATCH" });
-​
 // LHU 
 export const getLHU = (submissionId) =>
   apiFetch(`/admin/submissions/${submissionId}/lhu`);
@@ -151,14 +127,3 @@ export const uploadSampleTemplate = (formData) =>
   });
 ​
 export const getActivityLogs = () => apiFetch("/superadmin/activity-logs");
-
-// Pembersihan pengajuan sampel dengan pembayaran terverifikasi (khusus superadmin)
-export const getPaidSubmissions = (params = "") =>
-  apiFetch(`/superadmin/submissions/paid${params}`);
-
-export const deletePaidSubmission = (id, data) =>
-  apiFetch(`/superadmin/submissions/${id}/paid`, {
-    method: "DELETE",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });

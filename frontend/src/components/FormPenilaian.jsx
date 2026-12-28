@@ -152,8 +152,10 @@ export default function FormPenilaian({ defaultValues = {}, onSuccess }) {
 ​
     setSaving(true);
     try {
+      const submissionId = Number(defaultValues.submission_id);
       const payload = {
         ...form,
+        ...(submissionId > 0 ? { submission_id: submissionId } : {}),
         answers: questions.map((q) => ({
           question_id: q.id,
           rating: answers[q.id],

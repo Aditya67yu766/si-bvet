@@ -118,7 +118,7 @@ var _ = ginkgo.Describe("Admin Action Flows", func() {
 
 			var updated models.Submission
 			db.DB.First(&updated, submission.ID)
-			gomega.Expect(updated.ProcessStatus).To(gomega.Equal("approved"))
+			gomega.Expect(updated.ProcessStatus).To(gomega.Equal("processed"))
 		})
 
 		ginkgo.It("should return error when submission not found", func() {
@@ -320,7 +320,7 @@ var _ = ginkgo.Describe("Admin Action Flows", func() {
 
 			var approvedSubmission models.Submission
 			db.DB.First(&approvedSubmission, submission.ID)
-			gomega.Expect(approvedSubmission.ProcessStatus).To(gomega.Equal("approved"))
+			gomega.Expect(approvedSubmission.ProcessStatus).To(gomega.Equal("processed"))
 		})
 
 		ginkgo.It("should complete full customer verification -> submission rejection flow", func() {

@@ -12,7 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func TestCreateComplaintRequiresCustomerAuthentication(t *testing.T) {
+func TestProtectedRoutesAndRemovedBimtekMagangPaymentEndpoints(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	RegisterRoutes(router, Dependencies{
@@ -25,7 +25,6 @@ func TestCreateComplaintRequiresCustomerAuthentication(t *testing.T) {
 		UserHandler:         &handlers.UserHandler{},
 		LHUHandler:          &handlers.LHUHandler{},
 		TestServiceHandler:  &handlers.TestServiceHandler{},
-		BillingHandler:      &handlers.BillingHandler{},
 		ActivityLogHandler:  &handlers.ActivityLogHandler{},
 		BimtekMagangHandler: &handlers.BimtekMagangHandler{},
 	})
@@ -38,6 +37,20 @@ func TestCreateComplaintRequiresCustomerAuthentication(t *testing.T) {
 		{method: http.MethodPost, path: "/api/customer/complaints", statusCode: http.StatusUnauthorized},
 		{method: http.MethodGet, path: "/api/customer/complaints", statusCode: http.StatusUnauthorized},
 		{method: http.MethodPatch, path: "/api/customer/complaints/1/satisfaction", statusCode: http.StatusUnauthorized},
+		{method: http.MethodPost, path: "/api/customer/bimtek-magang/1/payment-proof", statusCode: http.StatusNotFound},
+		{method: http.MethodPost, path: "/api/admin/bimtek-magang/1/billing", statusCode: http.StatusNotFound},
+		{method: http.MethodGet, path: "/api/admin/bimtek-magang/1/payment-proof", statusCode: http.StatusNotFound},
+		{method: http.MethodPatch, path: "/api/admin/bimtek-magang/1/payment/verify", statusCode: http.StatusNotFound},
+		{method: http.MethodPatch, path: "/api/admin/bimtek-magang/1/payment/reject", statusCode: http.StatusNotFound},
+		{method: http.MethodGet, path: "/api/customer/billings/1", statusCode: http.StatusNotFound},
+		{method: http.MethodPost, path: "/api/customer/billings/1/proof", statusCode: http.StatusNotFound},
+		{method: http.MethodPost, path: "/api/admin/billings/1", statusCode: http.StatusNotFound},
+		{method: http.MethodGet, path: "/api/admin/billings/1", statusCode: http.StatusNotFound},
+		{method: http.MethodPatch, path: "/api/admin/billings/1", statusCode: http.StatusNotFound},
+		{method: http.MethodPatch, path: "/api/admin/billings/1/verify", statusCode: http.StatusNotFound},
+		{method: http.MethodPatch, path: "/api/admin/billings/1/reject", statusCode: http.StatusNotFound},
+		{method: http.MethodGet, path: "/api/superadmin/submissions/paid", statusCode: http.StatusNotFound},
+		{method: http.MethodDelete, path: "/api/superadmin/submissions/1/paid", statusCode: http.StatusNotFound},
 		{method: http.MethodPost, path: "/api/complaints", statusCode: http.StatusNotFound},
 	} {
 		request := httptest.NewRequest(test.method, test.path, nil)

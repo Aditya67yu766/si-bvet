@@ -53,26 +53,6 @@ export const sendBimtekMagangReplyLetter = (id, formData) =>
     body: formData,
   });
 
-export const createBimtekMagangBilling = (id, ebillingCode) =>
-  apiFetch(`/admin/bimtek-magang/${id}/billing`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ebilling_code: ebillingCode }),
-  });
-
-export const getBimtekMagangPaymentProof = (id) =>
-  apiFetch(`/admin/bimtek-magang/${id}/payment-proof`);
-
-export const verifyBimtekMagangPayment = (id) =>
-  apiFetch(`/admin/bimtek-magang/${id}/payment/verify`, { method: "PATCH" });
-
-export const rejectBimtekMagangPayment = (id, data) =>
-  apiFetch(`/admin/bimtek-magang/${id}/payment/reject`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
-
 export const approveSubmission = (id) =>
   apiFetch(`/admin/submissions/${id}/approve`, { method: "PATCH" });
 
@@ -89,30 +69,6 @@ export const exportSubmissions = (payload) =>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-
-// Billing
-export const createBilling = (submissionId, data) =>
-  apiFetch(`/admin/billings/${submissionId}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
-
-export const getBilling = (submissionId) =>
-  apiFetch(`/admin/billings/${submissionId}`);
-
-export const updateBilling = (submissionId, data) =>
-  apiFetch(`/admin/billings/${submissionId}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
-
-export const verifyPayment = (submissionId) =>
-  apiFetch(`/admin/billings/${submissionId}/verify`, { method: "PATCH" });
-
-export const rejectPayment = (submissionId) =>
-  apiFetch(`/admin/billings/${submissionId}/reject`, { method: "PATCH" });
 
 // LHU
 export const getLHU = (submissionId) =>

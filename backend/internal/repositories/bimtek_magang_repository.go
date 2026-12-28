@@ -17,7 +17,34 @@ var ErrBimtekMagangApplicationStateConflict = errors.New("bimtek/magang applicat
 var ErrBimtekMagangApplicationHasBilling = errors.New("bimtek/magang application has an issued billing")
 
 func CreateBimtekMagangApplication(application *models.BimtekMagangApplication) error {
-	return db.DB.Create(application).Error
+	return db.DB.Transaction(func(tx *gorm.DB) error {
+		if tx.Dialector.Name() == "postgres" {
+			if err := tx.Exec(`LOCK TABLE "BimtekMagangApplications" IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
+				return err
+			}
+		}
+		var existing []models.BimtekMagangApplication
+		if err := tx.Select("id", "application_no").Find(&existing).Error; err != nil {
+			return err
+		}
+		used := make(map[int]struct{}, len(existing))
+		for _, item := range existing {
+			number := item.ApplicationNo
+			if number <= 0 {
+				number = int(item.ID)
+			}
+			used[number] = struct{}{}
+		}
+		nextNumber := 1
+		for {
+			if _, exists := used[nextNumber]; !exists {
+				break
+			}
+			nextNumber++
+		}
+		application.ApplicationNo = nextNumber
+		return tx.Create(application).Error
+	})
 }
 
 func GetBimtekMagangApplicationsByUser(userID uint) ([]models.BimtekMagangApplication, error) {
@@ -28,7 +55,8 @@ func GetBimtekMagangApplicationsByUser(userID uint) ([]models.BimtekMagangApplic
 	if err != nil {
 		return nil, err
 	}
-	return applications, AttachBimtekMagangBillings(applications)
+	setBimtekMagangApplicationAvailability(applications)
+	return applications, nil
 }
 
 func GetAllBimtekMagangApplications() ([]models.BimtekMagangApplication, error) {
@@ -39,7 +67,15 @@ func GetAllBimtekMagangApplications() ([]models.BimtekMagangApplication, error) 
 	if err != nil {
 		return nil, err
 	}
-	return applications, AttachBimtekMagangBillings(applications)
+	setBimtekMagangApplicationAvailability(applications)
+	return applications, nil
+}
+
+func setBimtekMagangApplicationAvailability(applications []models.BimtekMagangApplication) {
+	for i := range applications {
+		applications[i].ConsultationProofAvailable = applications[i].ConsultationProof != ""
+		applications[i].ReplyLetterAvailable = applications[i].ReplyLetter != ""
+	}
 }
 
 func GetBimtekMagangApplicationByID(id uint) (*models.BimtekMagangApplication, error) {
@@ -138,9 +174,13 @@ func DeleteBimtekMagangApplicationWithAudit(
 		}
 
 		cleanReason := strings.Join(strings.Fields(reason), " ")
+		number := application.ApplicationNo
+		if number <= 0 {
+			number = int(id)
+		}
 		activity := fmt.Sprintf(
-			"Penghapusan permanen pengajuan BIMTEK/Magang #%d (jenis=%s, status=%s, status_tagihan=%s, nominal_tagihan=%d). Alasan: %s",
-			id, application.RequestType, application.Status, billingStatus, amount, cleanReason,
+			"Penghapusan permanen pengajuan BIMTEK/Magang #%d (ID internal=%d, jenis=%s, status=%s, status_tagihan=%s, nominal_tagihan=%d). Alasan: %s",
+			number, id, application.RequestType, application.Status, billingStatus, amount, cleanReason,
 		)
 		actorName := strings.TrimSpace(actor.FullName)
 		if actorName == "" {
@@ -199,7 +239,7 @@ func ReviewBimtekMagangApplication(id uint, verified bool, note string, reviewed
 		status = "Berkas Terverifikasi"
 	}
 	result := db.DB.Model(&models.BimtekMagangApplication{}).
-		Where("id = ? AND status = ?", id, "Menunggu Verifikasi").
+		Where("id = ? AND status IN ?", id, []string{"Menunggu Verifikasi", "Menunggu Pembayaran"}).
 		Updates(map[string]interface{}{
 			"status":      status,
 			"review_note": note,

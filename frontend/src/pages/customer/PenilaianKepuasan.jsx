@@ -4,7 +4,7 @@ import FormPenilaian from "../../components/FormPenilaian";
 
 export default function PenilaianKepuasan() {
   const navigate = useNavigate();
-  useParams();
+  const { id } = useParams();
   const { state } = useLocation();
   const submission = state?.submission;
 
@@ -12,6 +12,7 @@ export default function PenilaianKepuasan() {
 
   const defaultValues = {
     type_service: submission?.type_service ?? "Pengujian Sampel",
+    submission_id: submission?.id ?? id,
   };
 
   if (success) {

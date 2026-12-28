@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"si-bvet/internal/models"
 	"si-bvet/internal/repositories"
+	"strings"
 	"time"
 )
 
@@ -52,6 +53,19 @@ func UploadLHU(submissionID uint, noLHU, filePath string) error {
 		return err
 	}
 
+	noLHU = strings.TrimSpace(noLHU)
+	filePath = strings.TrimSpace(filePath)
+
+	// Nomor LHU dan file LHU bersifat opsional. Jika keduanya kosong,
+	// pengujian tetap dapat diselesaikan tanpa membuat dokumen LHU.
+	if noLHU == "" && filePath == "" {
+		if err := UpdateSubmissionStatusWithNotification(submissionID, "done"); err != nil {
+			return err
+		}
+		LogSystemActivity(fmt.Sprintf("Pengujian untuk submission ID %d diselesaikan tanpa LHU", submissionID))
+		return nil
+	}
+
 	// Cek apakah LHU sudah ada untuk submission ini (logika upsert)
 	existingLHU, err := repositories.GetLhuBySubmissionID(submissionID)
 	if err == nil && existingLHU.ID != 0 {
@@ -77,7 +91,9 @@ func UploadLHU(submissionID uint, noLHU, filePath string) error {
 		return err
 	}
 
-	NotifyLHUAvailable(submissionID)
+	if filePath != "" {
+		NotifyLHUAvailable(submissionID)
+	}
 	LogSystemActivity(fmt.Sprintf("LHU diunggah untuk submission ID %d. Nomor LHU: %s", submissionID, noLHU))
 	return nil
 }

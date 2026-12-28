@@ -46,6 +46,7 @@ var _ = ginkgo.Describe("Feedback Service", func() {
             &models.Feedback{},
             &models.FeedbackAnswer{},
             &models.FeedbackQuestion{},
+            &models.Submission{},
         )
         gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
@@ -98,6 +99,38 @@ var _ = ginkgo.Describe("Feedback Service", func() {
             gomega.Expect(feedback.Answers[0].Rating).To(gomega.Equal(1))
             gomega.Expect(feedback.Answers[1].Rating).To(gomega.Equal(1))
             gomega.Expect(feedback.Answers[2].Rating).To(gomega.Equal(1))
+        })
+
+        ginkgo.It("should link feedback to a submission when submission_id is provided", func() {
+            sub := models.Submission{
+                UserID:        1,
+                NoTicket:      "TCK-feedback-1",
+                TypeService:   "Aktif",
+                PurposeOfTest: "diagnosis",
+                ProcessStatus: "done",
+            }
+            gomega.Expect(db.DB.Create(&sub).Error).NotTo(gomega.HaveOccurred())
+
+            req := validFeedbackRequest()
+            req.SubmissionID = &sub.ID
+
+            err := CreateFeedback(req)
+            gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+            var feedback models.Feedback
+            err = db.DB.Where("submission_id = ?", sub.ID).First(&feedback).Error
+            gomega.Expect(err).NotTo(gomega.HaveOccurred())
+            gomega.Expect(feedback.SubmissionID).NotTo(gomega.BeNil())
+            gomega.Expect(*feedback.SubmissionID).To(gomega.Equal(sub.ID))
+        })
+
+        ginkgo.It("should reject feedback for a missing submission", func() {
+            missingID := uint(9999)
+            req := validFeedbackRequest()
+            req.SubmissionID = &missingID
+
+            err := CreateFeedback(req)
+            gomega.Expect(err).To(gomega.HaveOccurred())
         })
     })
 

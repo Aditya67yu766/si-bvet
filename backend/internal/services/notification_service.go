@@ -45,33 +45,14 @@ func NotifySubmissionStatusChanged(submissionID uint, status string) {
 
 	title := "Status submission diperbarui"
 	message := fmt.Sprintf("Status submission %s sekarang: %s.", submission.NoTicket, mapSubmissionStatus(status))
+	if status == "processed" {
+		message += " " + sampleSubmissionVerifiedNote
+	}
 
 	if err := CreateInAppNotification(submission.UserID, title, message, "submission_status"); err != nil {
 		log.Printf("failed to create submission status notification (submission_id=%d): %v", submissionID, err)
 	} else {
 		LogSystemActivity(fmt.Sprintf("Perubahan status pengajuan %s menjadi %s", submission.NoTicket, mapSubmissionStatus(status)))
-	}
-}
-
-func NotifyPaymentSuccess(submissionID uint) {
-	submission, err := repositories.GetSubmissionByIDWithUser(submissionID)
-	if err != nil {
-		log.Printf("failed to load submission for payment notification (id=%d): %v", submissionID, err)
-		return
-	}
-
-	title := "Pembayaran berhasil diverifikasi"
-	message := fmt.Sprintf("Pembayaran untuk submission %s telah diverifikasi dan proses lab dimulai.", submission.NoTicket)
-
-	if err := CreateInAppNotification(submission.UserID, title, message, "payment"); err != nil {
-		log.Printf("failed to create payment in-app notification (submission_id=%d): %v", submissionID, err)
-	} else {
-		LogSystemActivity(fmt.Sprintf("Verifikasi pembayaran berhasil untuk pengajuan %s", submission.NoTicket))
-	}
-
-	body := fmt.Sprintf("Halo %s,\n\nPembayaran untuk submission %s sudah berhasil diverifikasi.\nTim lab sedang memproses sampel Anda.\n\nTerima kasih.", submission.User.FullName, submission.NoTicket)
-	if err := utils.SendEmail(submission.User.Email, "Pembayaran Berhasil - SI-BVET", body); err != nil {
-		log.Printf("failed to send payment email (submission_id=%d): %v", submissionID, err)
 	}
 }
 
@@ -150,19 +131,13 @@ func mapSubmissionStatus(status string) string {
 	switch status {
 	case "pending_verification":
 		return "Menunggu verifikasi"
-	case "awaiting_payment":
-		return "Menunggu pembayaran"
-	case "awaiting_verification":
-		return "Menunggu verifikasi pembayaran"
-	case "processed":
+	case "processed", "in_process":
 		return "Sedang diproses lab"
 	case "approved":
 		return "Disetujui admin"
 	case "rejected":
 		return "Ditolak admin"
-	case "payment_rejected":
-		return "Pembayaran ditolak"
-	case "done":
+	case "done", "completed":
 		return "Selesai"
 	default:
 		return status
