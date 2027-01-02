@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import "./ManajemenPeternakanLayer.css";
 
@@ -45,7 +45,12 @@ const INITIAL_INPUTS = {
 };
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-const formatInt = (value) => Math.round(value).toLocaleString("id-ID");
+const countDecimals = (step) => {
+  if (!Number.isFinite(step) || step >= 1) return 0;
+  const text = String(step);
+  if (text.includes("e-")) return Number(text.split("e-")[1]) || 0;
+  return (text.split(".")[1] || "").length;
+};
 const interpolate = (points, value) => {
   if (value <= points[0][0]) return points[0][1];
   if (value >= points[points.length - 1][0]) return points[points.length - 1][1];
@@ -118,22 +123,139 @@ function calculateDashboard(inputs, vaccinationStatus) {
   return { production, housing, health, scores, weights, overall, status };
 }
 
-function Field({ label, value, min, max, step = 1, format = (current) => current, onChange }) {
+function ControlField({ label, value, min, max, step = 1, unit, setValue }) {
+  const inputId = useId();
+  const decimals = countDecimals(step);
+  const [draft, setDraft] = useState(null);
+  const [focused, setFocused] = useState(false);
+
+  const formatBound = (number) => (
+    decimals > 0 ? number.toFixed(decimals) : Math.round(number).toLocaleString("id-ID")
+  );
+  const formatValue = (number) => (
+    decimals > 0 ? number.toFixed(decimals) : Math.round(number).toLocaleString("id-ID")
+  );
+  const rawValue = (number) => (
+    decimals > 0 ? number.toFixed(decimals) : String(Math.round(number))
+  );
+  const parseDraft = (text) => {
+    const normalized = String(text ?? "").replace(",", ".");
+    if (!new RegExp(decimals > 0 ? "^\\d*(\\.\\d*)?$" : "^\\d*$").test(normalized)) return NaN;
+    if (!normalized || normalized === ".") return NaN;
+    return Number(normalized);
+  };
+  const commit = (next) => {
+    const safe = Number.isFinite(next)
+      ? Number(clamp(next, min, max).toFixed(decimals))
+      : value;
+    if (safe !== value) setValue(safe);
+    return safe;
+  };
+  const stepBy = (direction) => {
+    const parsed = parseDraft(draft ?? "");
+    const base = focused && Number.isFinite(parsed) ? parsed : value;
+    const next = commit(base + direction * step);
+    if (focused) setDraft(rawValue(next));
+  };
+
+  const display = focused && draft !== null ? draft : formatValue(value);
+
+  const handleChange = (event) => {
+    const raw = event.currentTarget.value;
+    if (decimals > 0) {
+      const normalized = raw.replace(/,/g, ".");
+      if (!/^\d*\.?\d*$/.test(normalized)) return;
+      const [, fraction = ""] = normalized.split(".");
+      if (fraction.length > decimals) return;
+      setDraft(normalized);
+      const parsed = parseDraft(normalized);
+      if (Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+        const rounded = Number(parsed.toFixed(decimals));
+        if (rounded !== value) setValue(rounded);
+      }
+      return;
+    }
+    if (!/^\d*$/.test(raw)) return;
+    setDraft(raw);
+    const parsed = parseDraft(raw);
+    if (Number.isFinite(parsed) && parsed >= min && parsed <= max && parsed !== value) {
+      setValue(parsed);
+    }
+  };
+  const handleFocus = (event) => {
+    const input = event.currentTarget;
+    setFocused(true);
+    setDraft(rawValue(value));
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        if (document.activeElement === input) input.select();
+      });
+    }
+  };
+  const handleBlur = () => {
+    const parsed = parseDraft(draft ?? "");
+    if (Number.isFinite(parsed)) commit(parsed);
+    setFocused(false);
+    setDraft(null);
+  };
+  const handleKeyDown = (event) => {
+    if (event.key === "Enter") {
+      event.currentTarget.blur();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      stepBy(1);
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      stepBy(-1);
+    }
+  };
+
   return (
     <div className="layer-field">
-      <label>
-        <span>{label}</span>
-        <b>{format(value)}</b>
-      </label>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(event) => onChange(Number(event.currentTarget.value))}
-        aria-label={label}
-      />
+      <div className="layer-field-head">
+        <label htmlFor={inputId}>{label}</label>
+        <span className="layer-field-bounds">{formatBound(min)}–{formatBound(max)}</span>
+      </div>
+      <div className="layer-number-field">
+        <button
+          type="button"
+          className="layer-step-btn"
+          aria-label={`Kurangi ${label}`}
+          disabled={value <= min}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => stepBy(-1)}
+        >
+          <svg viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <path d="M3 7h8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          </svg>
+        </button>
+        <div className="layer-number-input-wrap">
+          <input
+            id={inputId}
+            type="text"
+            inputMode={decimals > 0 ? "decimal" : "numeric"}
+            autoComplete="off"
+            value={display}
+            onChange={handleChange}
+            onFocus={handleFocus}
+            onBlur={handleBlur}
+            onKeyDown={handleKeyDown}
+          />
+          {unit && <span className="layer-unit">{unit}</span>}
+        </div>
+        <button
+          type="button"
+          className="layer-step-btn"
+          aria-label={`Tambah ${label}`}
+          disabled={value >= max}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => stepBy(1)}
+        >
+          <svg viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <path d="M7 3v8M3 7h8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          </svg>
+        </button>
+      </div>
     </div>
   );
 }
@@ -252,10 +374,6 @@ function RadarChart({ labels, values }) {
   );
 }
 
-function ControlField({ label, value, setValue, ...props }) {
-  return <Field label={label} value={value} {...props} onChange={setValue} />;
-}
-
 export default function ManajemenPeternakanLayer() {
   const [inputs, setInputs] = useState(INITIAL_INPUTS);
   const [activeTab, setActiveTab] = useState("ringkasan");
@@ -347,15 +465,15 @@ export default function ManajemenPeternakanLayer() {
           <div className="layer-grid-2">
             <div>
               <InputGroup title="Data Flok">
-                <ControlField label="Umur ayam (minggu)" value={inputs.age} min={16} max={90} setValue={updateInput("age")} />
-                <ControlField label="Populasi ayam saat ini (ekor)" value={inputs.population} min={100} max={20000} step={50} format={formatInt} setValue={updateInput("population")} />
+                <ControlField label="Umur ayam" value={inputs.age} min={16} max={90} unit="minggu" setValue={updateInput("age")} />
+                <ControlField label="Populasi ayam saat ini" value={inputs.population} min={100} max={20000} step={50} unit="ekor" setValue={updateInput("population")} />
               </InputGroup>
               <InputGroup title="Produksi Telur">
-                <ControlField label="Jumlah telur harian (butir)" value={inputs.eggs} min={0} max={20000} step={10} format={formatInt} setValue={updateInput("eggs")} />
-                <ControlField label="Berat telur rata-rata (gram)" value={inputs.eggWeight} min={40} max={75} setValue={updateInput("eggWeight")} />
+                <ControlField label="Jumlah telur harian" value={inputs.eggs} min={0} max={20000} step={10} unit="butir/hari" setValue={updateInput("eggs")} />
+                <ControlField label="Berat telur rata-rata" value={inputs.eggWeight} min={40} max={75} unit="gram" setValue={updateInput("eggWeight")} />
               </InputGroup>
               <InputGroup title="Pakan">
-                <ControlField label="Konsumsi pakan (gram/ekor/hari)" value={inputs.feed} min={60} max={150} setValue={updateInput("feed")} />
+                <ControlField label="Konsumsi pakan" value={inputs.feed} min={60} max={150} unit="g/ekor/hari" setValue={updateInput("feed")} />
               </InputGroup>
             </div>
             <div>
@@ -377,16 +495,16 @@ export default function ManajemenPeternakanLayer() {
           <div className="layer-grid-2">
             <div>
               <InputGroup title="Lingkungan">
-                <ControlField label="Suhu kandang rata-rata (°C)" value={inputs.temperature} min={14} max={38} setValue={updateInput("temperature")} />
-                <ControlField label="Kelembapan (%)" value={inputs.humidity} min={30} max={90} setValue={updateInput("humidity")} />
-                <ControlField label="Kadar amonia kandang (ppm)" value={inputs.ammonia} min={0} max={50} setValue={updateInput("ammonia")} />
+                <ControlField label="Suhu kandang rata-rata" value={inputs.temperature} min={14} max={38} unit="°C" setValue={updateInput("temperature")} />
+                <ControlField label="Kelembapan" value={inputs.humidity} min={30} max={90} unit="%" setValue={updateInput("humidity")} />
+                <ControlField label="Kadar amonia kandang" value={inputs.ammonia} min={0} max={50} unit="ppm" setValue={updateInput("ammonia")} />
               </InputGroup>
               <InputGroup title="Kepadatan & Pencahayaan">
-                <ControlField label="Kepadatan kandang (cm²/ekor)" value={inputs.density} min={300} max={900} step={10} setValue={updateInput("density")} />
-                <ControlField label="Lama pencahayaan (jam/hari)" value={inputs.light} min={8} max={20} setValue={updateInput("light")} />
+                <ControlField label="Kepadatan kandang" value={inputs.density} min={300} max={900} step={10} unit="cm²/ekor" setValue={updateInput("density")} />
+                <ControlField label="Lama pencahayaan" value={inputs.light} min={8} max={20} unit="jam/hari" setValue={updateInput("light")} />
               </InputGroup>
               <InputGroup title="Kebersihan">
-                <ControlField label="Skor kebersihan & sanitasi kandang (1–5)" value={inputs.sanitation} min={1} max={5} setValue={updateInput("sanitation")} />
+                <ControlField label="Skor kebersihan & sanitasi kandang" value={inputs.sanitation} min={1} max={5} unit="skor" setValue={updateInput("sanitation")} />
               </InputGroup>
             </div>
             <div>
@@ -412,8 +530,8 @@ export default function ManajemenPeternakanLayer() {
           <div className="layer-grid-2">
             <div>
               <InputGroup title="Data Kesehatan">
-                <ControlField label="Populasi awal periode (ekor)" value={inputs.initialPopulation} min={100} max={20000} step={50} format={formatInt} setValue={updateInput("initialPopulation")} />
-                <ControlField label="Mortalitas minggu ini (%)" value={inputs.weeklyMortality} min={0} max={2} step={0.01} format={(value) => value.toFixed(2)} setValue={updateInput("weeklyMortality")} />
+                <ControlField label="Populasi awal periode" value={inputs.initialPopulation} min={100} max={20000} step={50} unit="ekor" setValue={updateInput("initialPopulation")} />
+                <ControlField label="Mortalitas minggu ini" value={inputs.weeklyMortality} min={0} max={2} step={0.01} unit="%" setValue={updateInput("weeklyMortality")} />
               </InputGroup>
               <p className="layer-note">Populasi saat ini dan umur mengikuti input di tab <b>Produksi & Pakan</b>.</p>
               <InputGroup title="Jadwal Vaksinasi">
